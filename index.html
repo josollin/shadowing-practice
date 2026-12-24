@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WonderSpeak 쉐도잉 연습실</title><link rel="icon" href="logo.png">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="top"><div class="in"><button class="logo" data-a="home"><b>Wonder</b><span>Speak</span><em>쉐도잉 연습실</em></button><div class="right" id="topR"></div></div></div>
+<main id="app"></main>
+<script src="config.js"></script><script src="common.js"></script><script src="demo.js"></script>
+<script>
+let ME = LS.get("sh_me", { name: "", code: "" }), LIST = [], L = null, P = null, pl = null, tab = "listen", i = 0, busy = false, V = {}, X = null;
+const app = $("#app"), sent = () => L.sents[i];
+const TABS = [["listen", "듣기"], ["d", "받아쓰기"], ["r", "따라 말하기"], ["w", "영작"], ["x", "표현"], ["send", "제출"]];
+const api = b => callServer({ code: ME.code, ...b });
+if (DEMO) document.body.insertAdjacentHTML("afterbegin", `<div class="demo">체험 모드예요. 연습 기록은 이 브라우저에만 저장돼요.</div>`);
+
+function topBar() { $("#topR").innerHTML = ME.name ? `<span class="small"><b>${esc(ME.name)}</b> 님</span><button class="btn g s" data-a="rename">이름 바꾸기</button>` : ""; }
+function login(msg) {
+  topBar();
+  app.innerHTML = `<form class="card" id="lf" style="max-width:430px;margin:34px auto"><h1>오늘은 누가 연습하나요?</h1><p class="muted">선생님이 알아볼 수 있게 이름을 적어 주세요.</p>
+  <label class="f" for="nm">이름</label><input class="inp" id="nm" value="${esc(ME.name)}" maxlength="20" autocomplete="name" required>
+  ${CONFIG.ASK_CODE ? `<label class="f" for="cd">수강생 코드</label><input class="inp" id="cd" value="${esc(ME.code)}" required>` : ""}
+  ${msg ? `<div class="note r">${esc(msg)}</div>` : ""}<button class="btn" style="width:100%;margin-top:16px">연습 시작하기</button></form>`;
+  $("#lf").onsubmit = e => { e.preventDefault(); ME = { name: $("#nm").value.trim(), code: $("#cd")?.value.trim() || "" }; if (!ME.name) return; LS.set("sh_me", ME); home(); };
+}
+const prog = id => LS.get("sh_p_" + id, { d: {}, r: {}, w: {} });
+const saveP = () => LS.set("sh_p_" + L.id, P);
+async function home() {
+  await halt(); pl = null; L = null; X = null; topBar(); if (!ME.name) return login();
+  app.innerHTML = `<p class="muted">영상을 불러오고 있어요…</p>`;
+  try { LIST = (await api({ action: "lessons" })).lessons; }
+  catch (e) { if (/코드/.test(e.message)) return login(e.message); app.innerHTML = `<div class="note r">${esc(e.message)}</div><button class="btn" data-a="home">다시 불러오기</button>`; return; }
+  app.innerHTML = `<h1>어떤 영상으로 연습할까요?</h1><p class="muted">듣고, 받아쓰고, 따라 말하고, 한글을 보고 영어로 써 보세요.</p>
+  ${LIST.length ? `<div class="list">${LIST.map(l => { const p = prog(l.id), n = ["d", "r", "w"].reduce((x, k) => x + Object.keys(p[k]).length, 0), pc = Math.min(100, Math.round(100 * n / (l.n * 3)));
+    return `<button class="les" data-a="open" data-v="${esc(l.id)}"><span class="th" ${l.vid ? `style="background-image:url(https://i.ytimg.com/vi/${esc(l.vid)}/hqdefault.jpg)"` : ""}>${l.vid ? "" : "음성 체험 레슨"}</span><span class="bd"><b>${esc(l.title)}</b><span class="row"><span class="pill">${esc(l.level || "전체")}</span><span class="small muted">${l.n}문장${n ? ` · ${pc}% 연습함` : ""}${p.x ? ` · 표현 시험 ${p.x.s}점` : ""}</span></span><span class="pg"><i style="width:${pc}%"></i></span></span></button>`; }).join("")}</div>` : `<div class="card" style="margin-top:18px">아직 올라온 영상이 없어요. 선생님이 영상을 올리면 여기에 보여요.</div>`}`;
+}
+async function open(id) {
+  app.innerHTML = `<p class="muted">레슨을 여는 중이에요…</p>`;
+  try { L = (await api({ action: "lesson", id })).lesson; } catch (e) { toast(e.message); return home(); }
+  P = prog(id); tab = "listen"; i = 0; V = {};
+  app.innerHTML = `<div class="work"><div class="vid"><div class="frame" id="fr"></div>
+    <div class="row" style="margin-top:10px"><button class="btn" data-a="play">▶ 이 문장 듣기</button><button class="btn g" data-a="stop">멈추기</button><button class="btn g" data-a="rate" id="rate">속도 1.0×</button></div>
+    <div class="xtra"><h2 style="margin-top:14px">${esc(L.title)}</h2><p class="small muted">재생이 안 되면 영상 화면을 한 번 눌러 주세요.</p></div></div>
+    <div><div class="tabs" id="tabs"></div><div class="card" id="pn"></div></div></div>`;
+  render(); pl = new Player($("#fr"));
+  const mine = pl; try { await mine.load(L.vid); } catch (e) { if (pl === mine && $("#fr")) $("#fr").innerHTML = `<div class="tts">${esc(e.message)}</div>`; }
+}
+async function halt() { pl?.stop(); if (Rec.on) { busy = false; await Rec.stop().catch(() => { }); } }
+const cnt = k => Object.keys(P[k]).filter(id => L.sents.some(s => s.id === id)).length;
+function render() {
+  $("#tabs").innerHTML = TABS.map(([k, n]) => `<button data-a="tab" data-v="${k}" class="${tab === k ? "on" : ""}" aria-pressed="${tab === k}">${n}<small>${k === "x" ? (P.x ? P.x.s + "점" : (L.exprs || []).length + "개") : P[k] ? cnt(k) + "/" + L.sents.length : k === "listen" ? "스크립트" : "선생님께"}</small></button>`).join("");
+  $("#pn").innerHTML = { listen: vListen, d: vDict, r: vRec, w: vWrite, x: vExpr, send: vSend }[tab]();
+  const t = $("#pn textarea"); if (t && innerWidth > 900) t.focus({ preventScroll: true });
+  if (tab === "r") showAudio();
+}
+const dots = k => `<div class="dots">${L.sents.map((s, n) => { const r = P[k][s.id]; return `<button data-a="go" data-v="${n}" aria-label="${n + 1}번 문장${r ? " 연습함" : ""}" class="${r ? (good(k, r) ? "k" : "m") : ""} ${n === i ? "on" : ""}">${n + 1}</button>`; }).join("")}</div>`;
+const good = (k, r) => k === "w" && r.ai ? r.ai.v !== "fix" : r.s >= 90;
+const nav = () => `<div class="row" style="margin-top:18px;justify-content:space-between"><button class="btn g" data-a="go" data-v="${i - 1}" ${i ? "" : "disabled"}>이전 문장</button><button class="btn g" data-a="go" data-v="${i + 1}" ${i < L.sents.length - 1 ? "" : "disabled"}>다음 문장</button></div>`;
+
+function vListen() {
+  return `<div class="row"><button class="btn s ${V.hide ? "" : "on"}" data-a="hide">영어 ${V.hide ? "보기" : "가리기"}</button><button class="btn g s" data-a="ko">한글 ${V.ko ? "가리기" : "보기"}</button><button class="btn g s" data-a="all">처음부터 이어 듣기</button><button class="btn o s" data-a="print">PDF · 인쇄</button></div>
+  <ol class="sc">${L.sents.map((s, n) => `<li class="${n === i ? "on" : ""}"><button data-a="say" data-v="${n}"><time>${mmss(s.s)}</time><span><span class="e ${V.hide ? "hid" : ""}" lang="en" ${V.hide ? 'aria-hidden="true"' : ""}>${esc(s.en)}</span>${V.ko ? `<span class="k">${esc(s.ko)}</span>` : ""}</span></button></li>`).join("")}</ol>`;
+}
+function vDict() {
+  const s = sent(), r = P.d[s.id];
+  let out = "";
+  if (r) { const c = compare(s.en, r.t), ok = c.score === 100; out = `<div class="row" style="margin-top:14px"><span class="score">${c.score}<small>점</small></span>${ok ? `<span class="pill k">완벽해요</span>` : ""}</div>${diffHtml(c, V.shown || ok ? "full" : V.hint ? "hint" : "blank")}
+    ${V.shown || ok ? `<div class="ko">${esc(s.ko)}</div>` : `<div class="row"><button class="btn g s" data-a="hint">첫 글자 힌트</button><button class="btn g s" data-a="show">정답 보기</button></div>`}`; }
+  return `<h2>들리는 대로 적어 보세요</h2><p class="muted small">‘다시 듣기’를 누르면 몇 번이든 들을 수 있어요. 대문자와 문장부호는 채점하지 않아요.</p>${dots("d")}
+  <label class="f" for="tx">${i + 1}번 문장</label><textarea class="inp" id="tx" rows="3" lang="en" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="Type what you hear">${esc(V.tx ?? r?.t ?? "")}</textarea>
+  <div class="row" style="margin-top:10px"><button class="btn" data-a="dcheck">확인하기</button><button class="btn g" data-a="play">다시 듣기</button></div>${out}${nav()}`;
+}
+function vRec() {
+  const s = sent(), r = P.r[s.id];
+  let out = "";
+  if (r) {
+    const len = s.e - s.s, q = L.vid && r.dur ? r.dur / len : 0;
+    out = `<div id="aud"></div>` + (r.t ? `<div class="kv"><div>단어 일치<b>${r.s}점</b></div>${q ? `<div>말한 길이<b>${r.dur.toFixed(1)}초 <span class="small muted">/ 영상 ${len.toFixed(1)}초</span></b></div><div>속도<b>${q > 1.25 ? "조금 더 빠르게" : q < .75 ? "조금 더 천천히" : "영상과 비슷해요"}</b></div>` : ""}</div>${diffHtml(compare(s.en, r.t))}<p class="small muted">빨간 단어는 빠졌거나 다르게 들린 단어예요. 발음과 억양은 선생님이 녹음을 듣고 확인해요.</p>`
+      : `<div class="note">녹음은 저장됐는데 글자로 옮기지 못했어요. 녹음을 직접 들어 보며 영상과 비교해 보세요. 제출하면 선생님이 들어요.</div>`);
+  }
+  return `<h2>영상처럼 따라 말해 보세요</h2><div class="row small"><button class="btn s ${V.sync ? "g" : "on"}" data-a="sync" data-v="">듣고 나서 말하기</button><button class="btn s ${V.sync ? "on" : "g"}" data-a="sync" data-v="1">영상과 동시에 말하기</button></div>${dots("r")}
+  ${V.txt === false ? `<p class="muted">글자를 가렸어요. 귀로만 듣고 따라 해 보세요.</p>` : `<div class="en" lang="en">${esc(s.en)}</div><div class="ko">${esc(s.ko)}</div>`}<button class="btn g s" data-a="txt">글자 ${V.txt === false ? "보기" : "가리기"}</button>
+  <div class="rec"><button class="mic" id="mic" data-a="mic" ${busy === "save" ? "disabled" : ""}>${busy === true ? "멈춤" : "녹음"}</button><div class="muted small" id="ms">${busy === "save" ? "녹음을 확인하고 있어요…" : busy ? "녹음하고 있어요. 다 말하면 ‘멈춤’을 누르세요." : V.sync ? "이어폰을 끼고 ‘녹음’을 누르면 영상이 함께 나와요. 끝나면 저절로 멈춰요." : "먼저 문장을 듣고, ‘녹음’을 누른 다음 따라 말하세요."}</div></div>${busy ? "" : out}${nav()}`;
+}
+async function showAudio() { const s = sent(), a = $("#aud"); if (!a) return; const b = await DB.get(L.id + "_" + s.id); if (b && a.isConnected && sent() === s) a.innerHTML = `<label class="small muted">내 녹음</label><br><audio controls src="${URL.createObjectURL(b)}"></audio>`; }
+const VN = { good: ["k", "아주 좋아요"], ok: ["", "뜻이 통해요"], fix: ["o", "고쳐 봐요"] };
+const aiBox = a => `<div class="note ${a.v === "fix" ? "" : "k"}"><span class="pill ${VN[a.v]?.[0]}">${VN[a.v]?.[1] || ""}</span> ${esc(a.why)}${a.fix ? `<div lang="en" style="margin-top:6px"><b>${esc(a.fix)}</b></div>` : ""}</div>`;
+function vWrite() {
+  const s = sent(), r = P.w[s.id];
+  return `<h2>한글을 보고 영어로 써 보세요</h2>${dots("w")}<div class="ko big">${esc(s.ko)}</div>
+  <textarea class="inp" id="tx" rows="3" lang="en" spellcheck="false" autocapitalize="off" aria-label="영어 문장" placeholder="Write it in English">${esc(V.tx ?? r?.t ?? "")}</textarea>
+  <div class="row" style="margin-top:10px"><button class="btn" data-a="wcheck" ${busy ? "disabled" : ""}>${busy ? "확인하고 있어요…" : "확인하기"}</button><button class="btn g" data-a="whint">힌트</button></div>
+  ${V.wh ? `<div class="note" lang="en">${words(s.en).map(x => esc(x.w[0]) + "_".repeat(Math.max(1, x.w.replace(/\W/g, "").length - 1))).join(" &nbsp; ")}</div>` : ""}
+  ${r && !busy ? `${r.ai ? aiBox(r.ai) : ""}<h3 style="margin-top:16px">영상 속 문장</h3><div class="en" lang="en">${esc(s.en)}</div><div class="small muted">내 문장과 겹치는 단어</div>${diffHtml(compare(s.en, r.t))}${r.ai ? "" : `<p class="small muted">영상과 표현이 달라도 맞는 문장일 수 있어요. 제출하면 선생님이 확인해요.</p>`}<button class="btn g s" data-a="play">영상으로 듣기</button>` : ""}${nav()}`;
+}
+/* ── 핵심 표현과 시험 ── */
+const EX = () => L.exprs || [];
+const shuffle = a => { a = [...a]; for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; };
+const questions = () => [...shuffle(EX().map(x => ({ id: x.id, k: "ko" }))), ...shuffle(EX().filter(x => placeOf(x, L.sents)).map(x => ({ id: x.id, k: "gap" })))];
+const exOf = q => EX().find(x => x.id === q.id);
+function vExpr() {
+  if (!EX().length) return `<h2>핵심 표현</h2><p class="muted">이 영상에는 아직 정리된 표현이 없어요.</p>`;
+  if (X) return vExam();
+  const n = questions().length, r = P.x;
+  return `<h2>이 영상에서 외울 표현</h2><p class="muted">뜻과 예문을 익힌 다음 시험을 보세요. 시험은 ${n}문제예요.</p>
+  <div class="row"><button class="btn" data-a="xstart">${r ? "처음부터 다시 시험 보기" : "시험 보기"}</button>${r && r.items.some(q => !q.ok && !q.re && exOf(q)) ? `<button class="btn o" data-a="xstart" data-v="1">틀린 문제만 다시 풀기</button>` : ""}<button class="btn g" data-a="xhide">${V.xh ? "영어 보기" : "영어 가리고 외우기"}</button><button class="btn g" data-a="print">PDF · 인쇄</button></div>
+  ${r ? vResult(r) : ""}<div style="margin-top:14px">${EX().map(x => { const s = placeOf(x, L.sents); return `<div class="xp"><div class="row"><span class="w" lang="en">${V.xh ? "· · ·" : esc(x.en)}</span><span class="pill ${x.must ? "o" : "g"}">${x.must ? "필수" : "중요"}</span></div><div><b>${esc(x.ko)}</b></div>${x.note && !V.xh ? `<div class="small muted">${esc(x.note)}</div>` : ""}
+    ${s ? `<div class="ex" lang="en">${aroundCut(s, x, w => V.xh ? `<span class="gap">&nbsp;</span>` : `<mark>${esc(w)}</mark>`)}</div><div class="small muted">${esc(s.ko)}</div><button class="btn g s" style="margin-top:6px" data-a="xsay" data-v="${esc(s.id)}">영상에서 듣기</button>` : ""}</div>`; }).join("")}</div>`;
+}
+const vResult = r => { const bad = r.items.filter(q => !q.ok && exOf(q)); return `<div class="note b"><div class="row"><span class="score">${r.s}<small>점</small></span><span>${r.n}문제 중 ${r.c}문제 맞혔어요.${r.tries > 1 ? ` ${r.tries}번째 시험이고, 첫 시험은 ${r.first}점이었어요.` : ""}</span></div></div>
+  ${bad.length ? `<h3>틀린 문제</h3><table><tr><th>문제</th><th>내 답</th><th>정답</th></tr>${bad.map(q => { const x = exOf(q); return `<tr><td>${esc(x.ko)}${q.k === "gap" ? `<div class="small muted">빈칸 채우기</div>` : ""}</td><td lang="en">${esc(q.t) || "–"}</td><td lang="en"><b>${esc(q.k === "gap" ? x.cut : x.en)}</b>${q.re ? ` <span class="pill k">다시 맞힘</span>` : ""}</td></tr>`; }).join("")}</table>` : `<p><b>모두 맞혔어요!</b></p>`}`; };
+function vExam() {
+  const q = X.q[X.k], x = exOf(q), s = q.k === "gap" && placeOf(x, L.sents), a = s ? x.cut : x.en, w = a.trim().split(/\s+/);
+  return `<div class="row"><h2 style="margin:0">${X.re ? "틀린 문제 다시 풀기" : "표현 시험"}</h2><span class="right muted">${X.k + 1} / ${X.q.length}</span></div><div class="pg" style="margin:10px 0 18px"><i style="width:${100 * X.k / X.q.length}%"></i></div>
+  <p class="muted">${s ? "빈칸에 들어갈 표현을 쓰세요." : "뜻에 맞는 영어 표현을 쓰세요."}</p>${s ? `<div class="en" lang="en">${aroundCut(s, x, () => `<span class="gap">&nbsp;</span>`)}</div><div class="ko">${esc(s.ko)}</div>` : `<div class="ko big">${esc(x.ko)}</div>`}
+  <p class="small muted">${w.length}단어이고, 첫 글자는 <b lang="en">${esc(w[0][0])}</b>예요.</p>
+  <textarea class="inp" id="tx" rows="2" lang="en" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="답"></textarea>
+  <div class="row" style="margin-top:12px"><button class="btn" data-a="xnext">${X.k + 1 === X.q.length ? "시험 마치기" : "다음 문제"}</button><button class="btn g" data-a="xquit">그만두기</button></div><p class="small muted" style="margin-top:12px">모르면 비워 두고 넘어가도 돼요. 정답은 시험이 끝나면 보여요.</p>`;
+}
+function endExam() {
+  const items = X.q;
+  if (X.re) items.forEach(q => { const o = P.x.items.find(z => z.id === q.id && z.k === q.k); if (o) o.re = q.ok; });
+  else { const c = items.filter(q => q.ok).length, s = Math.round(100 * c / items.length); P.x = { s, c, n: items.length, tries: (P.x?.tries || 0) + 1, first: P.x?.first ?? s, items }; }
+  X = null; delete P.pend; saveP(); render(); $("#pn").scrollIntoView({ block: "start" });
+}
+const stay = () => X && !confirm("시험을 그만둘까요? 지금까지 쓴 답은 저장되지 않아요.");
+const avg = k => { const v = L.sents.map(s => P[k][s.id]).filter(r => r && (k !== "r" || r.t)); return v.length ? Math.round(v.reduce((a, r) => a + r.s, 0) / v.length) : null; };
+function vSend() {
+  const any = cnt("d") + cnt("r") + cnt("w") + (P.x ? 1 : 0);
+  return `<h2>선생님께 제출하기</h2><p class="muted">지금까지 연습한 것만 제출해도 괜찮아요.</p>
+  <table><tr><th>연습</th><th>완료</th><th>평균</th></tr>${[["d", "받아쓰기"], ["r", "따라 말하기"], ["w", "영작 (영상 문장과 일치)"]].map(([k, n]) => `<tr><td>${n}</td><td>${cnt(k)} / ${L.sents.length}</td><td>${avg(k) == null ? "–" : avg(k) + "점"}</td></tr>`).join("")}${EX().length ? `<tr><td>표현 시험</td><td>${P.x ? P.x.c + " / " + P.x.n + "문제" : "안 봄"}</td><td>${P.x ? P.x.s + "점" : "–"}</td></tr>` : ""}</table>
+  <p class="small muted" style="margin-top:12px">쓴 문장과 녹음이 선생님께 전달돼요.</p><div id="sm"></div><button class="btn" data-a="submit" ${any && !busy ? "" : "disabled"}>${busy ? "보내고 있어요…" : P.pend ? "남은 녹음 이어서 보내기" : "제출하기"}</button>${P.sent ? `<p class="small muted" style="margin-top:10px">마지막 제출: ${esc(P.sent)}</p>` : ""}`;
+}
+
+async function finishRec() {
+  if (!Rec.on || busy !== true) return; const s = sent(); busy = "save"; render();
+  try {
+    const r = await Rec.stop(); if (!r.voiced) throw new Error("목소리가 들리지 않았어요. 마이크를 확인하고 다시 녹음해 주세요.");
+    await DB.set(L.id + "_" + s.id, r.blob);
+    if (!r.text && L.voiceAi) try { r.text = (await api({ action: "vcheck", data: await toB64(r.blob) })).text; } catch (e) { }
+    P.r[s.id] = { t: r.text.slice(0, 600), s: r.text ? compare(s.en, r.text).score : 0, dur: r.voiced, n: (P.r[s.id]?.n || 0) + 1 }; delete P.pend; saveP();
+  } catch (e) { toast(e.message || "녹음을 저장하지 못했어요."); }
+  busy = false; if (tab === "r") render();
+}
+const A = {
+  home() { if (!stay()) home(); },
+  xstart(re) { if (busy) return; pl?.stop(); const q = re ? P.x.items.filter(q => !q.ok && !q.re && exOf(q)).map(({ id, k }) => ({ id, k })) : questions(); if (!q.length) return; X = { q, k: 0, re: !!re }; render(); $("#tx")?.focus(); },
+  xnext() { const q = X.q[X.k], x = exOf(q); q.t = $("#tx").value.trim().slice(0, 200); q.ok = !!q.t && (q.k === "gap" ? compare(x.cut, q.t).score === 100 : exprOk(x, q.t)); if (++X.k < X.q.length) { render(); $("#tx").focus(); } else endExam(); },
+  xquit() { if (!stay()) { X = null; render(); } }, xhide() { V.xh = !V.xh; render(); }, xsay(id) { pl?.seg(L.sents.find(s => s.id === id)); },
+  rename() { if (stay()) return; X = null; halt().then(() => login()); }, open,
+  play: () => X ? toast("시험 중에는 들을 수 없어요.") : pl?.seg(sent()), stop: () => pl?.stop(),
+  rate() { const r = [1, .75, .5]; pl.rate = r[(r.indexOf(pl.rate) + 1) % 3]; $("#rate").textContent = "속도 " + (pl.rate === 1 ? "1.0" : pl.rate) + "×"; },
+  async tab(v) { if (stay()) return; X = null; await halt(); tab = v; V = { sync: V.sync, ko: V.ko, hide: V.hide }; render(); },
+  async go(v) { await halt(); i = +v; V = { sync: V.sync, txt: V.txt }; render(); if (tab === "d" || tab === "r") pl?.seg(sent()); },
+  say(v) { i = +v; mark(); pl?.seg(sent()); },
+  async all() { for (let n = 0; n < L.sents.length; n++) { i = n; mark(); if (!await pl.seg(sent())) return; } },
+  hide() { V.hide = !V.hide; render(); }, ko() { V.ko = !V.ko; render(); }, print: () => printDialog(L),
+  dcheck() { const t = $("#tx").value.trim(), s = sent(); if (!t) return toast("들은 문장을 먼저 적어 주세요."); const o = P.d[s.id]; P.d[s.id] = { t: t.slice(0, 600), s: compare(s.en, t).score, n: (o?.n || 0) + 1, shown: o?.shown }; delete P.pend; V.tx = t; saveP(); render(); },
+  hint() { V.tx = $("#tx").value; V.hint = 1; render(); },
+  show() { V.tx = $("#tx").value; V.shown = 1; P.d[sent().id].shown = true; saveP(); render(); },
+  sync(v) { V.sync = !!v; if (!busy) render(); }, txt() { V.txt = V.txt === false; if (!busy) render(); },
+  async mic() {
+    if (busy === true) { pl.stop(); return finishRec(); } if (busy) return;
+    pl.stop(); const s = sent();
+    try { await Rec.start(v => $("#mic")?.style.setProperty("--v", v.toFixed(2))); } catch (e) { return toast(e.message); }
+    if (sent() !== s || tab !== "r") return Rec.stop();
+    busy = true; render(); $("#mic").classList.add("on");
+    const lim = setTimeout(finishRec, Math.max(12, (s.e - s.s) * 4) * 1000);
+    if (V.sync) { if (await pl.seg(s)) { await wait(900); clearTimeout(lim); if (sent() === s) finishRec(); } }
+  },
+  whint() { V.tx = $("#tx").value; V.wh = !V.wh; render(); },
+  async wcheck() {
+    const t = $("#tx").value.trim(), s = sent(); if (!t) return toast("영어 문장을 먼저 적어 주세요."); if (busy) return;
+    V.tx = t; const r = { t: t.slice(0, 600), s: compare(s.en, t).score, n: (P.w[s.id]?.n || 0) + 1 };
+    if (r.s === 100) r.ai = { v: "good", fix: "", why: "영상 속 문장과 똑같이 썼어요." };
+    else if (!DEMO) { busy = "ai"; render(); try { r.ai = (await api({ action: "wcheck", en: s.en, ko: s.ko, t: r.t })).ai; } catch (e) { toast("AI 확인을 못 했어요. 영상 문장과 비교해 드릴게요."); } busy = false; }
+    P.w[s.id] = r; delete P.pend; saveP(); if (tab === "w") render();
+  },
+  async submit() {
+    if (busy) return; busy = "send"; render(); const say = (m, c = "b") => { const e = $("#sm"); if (e) e.innerHTML = `<div class="note ${c}">${esc(m)}</div>`; };
+    try {
+      if (!P.pend) {
+        say("답안을 보내고 있어요…");
+        const ids = L.sents.map(s => s.id), pick = k => Object.fromEntries(ids.filter(x => P[k][x]).map(x => [x, P[k][x]]));
+        const r = await api({ action: "submit", name: ME.name, lid: L.id, res: { d: pick("d"), r: pick("r"), w: pick("w"), x: P.x || null } });
+        P.pend = { id: r.id, left: ids.filter(x => P.r[x]) }; saveP();
+      }
+      const all = P.pend.left.length;
+      while (P.pend.left.length) { const sid = P.pend.left[0], b = await DB.get(L.id + "_" + sid); say(`녹음을 보내고 있어요 (${all - P.pend.left.length + 1}/${all}). 화면을 닫지 마세요.`); if (b) await api({ action: "audio", id: P.pend.id, sid, data: await toB64(b) }); P.pend.left.shift(); saveP(); }
+      delete P.pend; P.sent = new Date().toLocaleString("ko-KR"); saveP(); busy = false; if (tab === "send") { render(); say("제출했어요. 선생님이 확인할 거예요.", "k"); }
+    } catch (e) { busy = false; if (tab === "send") { render(); say(e.message + (P.pend ? " 답안은 전달됐고, 남은 녹음은 이어서 보낼 수 있어요." : ""), "r"); } }
+  }
+};
+function mark() { document.querySelectorAll(".sc li").forEach((e, n) => e.classList.toggle("on", n === i)); document.querySelector(".sc .on")?.scrollIntoView({ block: "nearest" }); }
+document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b && !b.disabled) A[b.dataset.a](b.dataset.v); });
+document.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.id === "tx") { e.preventDefault(); A[tab === "d" ? "dcheck" : tab === "x" ? "xnext" : "wcheck"](); } });
+home();
+</script></body></html>
