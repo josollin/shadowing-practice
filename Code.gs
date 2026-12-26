@@ -29,7 +29,7 @@ function testAI() {
   try { gemini([{ text: 'Return {"text":"ok"}' }], { type: "OBJECT", properties: { text: { type: "STRING" } }, required: ["text"] }); console.log("Gemini OK"); } catch (e) { console.log("Gemini 실패: " + e.message); }
 }
 
-function doGet() { return out({ ok: true, msg: "WonderSpeak shadowing server" }); }
+function doGet() { return out({ ok: true, msg: "WonderSpeak shadowing server", version: "2026-12-26-3" }); }
 function doPost(e) {
   try {
     const b = JSON.parse(e.postData.contents || "{}"), P = props(), a = String(b.action || "");
@@ -182,9 +182,10 @@ function askAI(sys, user, p, max, quick) {
   if (!key) { if (!props().getProperty("GEMINI_API_KEY")) fail("서버에 AI 키가 없어요."); return gemini([{ text: sys + "\n\n" + user }], toG(schema)); }
   const errs = [], models = quick ? ["claude-haiku-5-5", "claude-sonnet-5-6"] : ["claude-sonnet-5-6", "claude-haiku-5-5"];
   for (const m of models) {
-    const res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", { method: "post", contentType: "application/json", muteHttpExceptions: true, headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+    let c, body;
+    try { const res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", { method: "post", contentType: "application/json", muteHttpExceptions: true, timeoutSeconds: 100, headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
       payload: JSON.stringify({ model: m, max_tokens: max, system: sys, messages: [{ role: "user", content: user }], output_config: { effort: "low", format: { type: "json_schema", schema: schema } } }) });
-    const c = res.getResponseCode(), body = res.getContentText();
+      c = res.getResponseCode(); body = res.getContentText(); } catch (e) { errs.push(m + ": 응답이 없어요"); continue; }
     if (c === 200) { const j = JSON.parse(body); if (j.stop_reason === "end_turn") try { return JSON.parse(j.content.filter(x => x.type === "text").map(x => x.text).join("")); } catch (e) { } errs.push(m + ": 결과가 잘렸어요"); }
     else { errs.push(m + " " + c + ": " + body.slice(0, 160)); if (c === 401 || c === 403 || /credit balance/i.test(body)) break; }
   }
@@ -193,10 +194,14 @@ function askAI(sys, user, p, max, quick) {
 function toG(s) { const o = { type: s.type.toUpperCase() }; if (s.enum) o.enum = s.enum; if (s.items) o.items = toG(s.items); if (s.properties) { o.properties = {}; Object.keys(s.properties).forEach(k => o.properties[k] = toG(s.properties[k])); o.required = s.required; } return o; }
 function gemini(parts, schema) {
   const key = props().getProperty("GEMINI_API_KEY") || fail("서버에 GEMINI_API_KEY가 없어서 링크만으로는 스크립트를 딸 수 없어요."), errs = [];
+  // 한 모델이 70초 안에 답하지 않으면 다음 모델로 넘어가요
   for (const m of ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]) {
-    const res = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent", { method: "post", contentType: "application/json", muteHttpExceptions: true, headers: { "x-goog-api-key": key },
-      payload: JSON.stringify({ contents: [{ role: "user", parts: parts }], generationConfig: { responseMimeType: "application/json", responseSchema: schema, mediaResolution: "MEDIA_RESOLUTION_LOW" } }) });
-    const c = res.getResponseCode(), body = res.getContentText();
+    let c, body;
+    try {
+      const res = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent", { method: "post", contentType: "application/json", muteHttpExceptions: true, timeoutSeconds: 70, headers: { "x-goog-api-key": key },
+        payload: JSON.stringify({ contents: [{ role: "user", parts: parts }], generationConfig: { responseMimeType: "application/json", responseSchema: schema, mediaResolution: "MEDIA_RESOLUTION_LOW", thinkingConfig: { thinkingLevel: "low" } } }) });
+      c = res.getResponseCode(); body = res.getContentText();
+    } catch (e) { errs.push(m + ": 응답이 없어요"); continue; }
     if (c === 200) { try { return JSON.parse(JSON.parse(body).candidates[0].content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("")); } catch (e) { errs.push(m + ": 결과를 읽지 못했어요"); } }
     else { errs.push(m + " " + c + ": " + body.slice(0, 160)); if (c === 401 || c === 403) break; }
   }

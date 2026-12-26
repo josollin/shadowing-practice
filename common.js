@@ -13,10 +13,11 @@ function toast(m) { document.querySelectorAll(".toast").forEach(x => x.remove())
 
 async function callServer(body) {
   if (DEMO) return demoServer(body);
-  let r;
-  try { r = await fetch(CONFIG.SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) }); }
-  catch (e) { throw new Error("서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."); }
-  let j; try { j = await r.json(); } catch (e) { throw new Error("서버 응답을 읽지 못했어요. 잠시 후 다시 해 주세요."); }
+  let r, late = false; const stop = new AbortController(), timer = setTimeout(() => { late = true; stop.abort(); }, 240000); // 4분이 지나면 그만 기다려요
+  try { r = await fetch(CONFIG.SCRIPT_URL, { signal: stop.signal, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) }); }
+  catch (e) { clearTimeout(timer); if (late) throw new Error("서버가 4분 넘게 답하지 않아요."); throw new Error("서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."); }
+  let j; try { j = await r.json(); } catch (e) { if (late) throw new Error("서버가 4분 넘게 답하지 않아요."); throw new Error("서버 응답을 읽지 못했어요. 잠시 후 다시 해 주세요."); }
+  finally { clearTimeout(timer); }
   if (!j.ok) throw new Error(j.error || "오류가 났어요.");
   return j;
 }

@@ -3,12 +3,12 @@
 <title>쉐도잉 검토실 · WonderSpeak</title><link rel="icon" href="logo.png">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="style.css?v=20261226c">
+<link rel="stylesheet" href="style.css?v=20261226d">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head><body>
 <div class="top"><div class="in"><span class="logo"><b>Wonder</b><span>Speak</span><em>쉐도잉 검토실</em></span><div class="right" id="topR"></div></div></div>
 <main id="app"></main><div id="rc"></div>
-<script src="config.js?v=20261226c"></script><script src="common.js?v=20261226c"></script><script src="demo.js?v=20261226c"></script>
+<script src="config.js?v=20261226d"></script><script src="common.js?v=20261226d"></script><script src="demo.js?v=20261226d"></script>
 <script>
 let TC = "", page = "subs", ROWS = [], CUR = null, filt = "all", LES = [], STU = null, E = null, pl = null, sel = 0, syncing = false, dirty = false;
 try { TC = sessionStorage.getItem("sh_tc") || localStorage.getItem("sh_tc") || ""; } catch (e) { }
@@ -176,17 +176,18 @@ const A = {
     const open = !$("#fb").value.trim(), a = sec($("#fa").value), b = open ? a + 900 : sec($("#fb").value); // 끝을 비우면 말이 끝날 때까지
     if (isNaN(a) || isNaN(b) || b <= a) return say("시작과 끝을 0:30처럼 적어 주세요.", "r");
     if (b - a > 900) return say("한 번에 15분까지 할 수 있어요. 연습할 구간만 골라 주세요.", "r");
-    if (!replaceOk()) return; const me = E, btn = $("#auto"), n = Math.ceil((b - a) / 150), got = []; btn.disabled = true;
+    if (!replaceOk()) return; const me = E, btn = $("#auto"), n = Math.ceil((b - a) / PART), got = []; btn.disabled = true; let t0 = Date.now(), part = 0, lost = "";
+    const show = () => { const w = Math.round((Date.now() - t0) / 1000); say(`영상을 듣고 있어요 (${open ? part + "번째 구간" : part + "/" + n}). ${w}초 지났어요.${w > 60 ? " 구글 AI가 붐비면 4분까지 걸릴 수 있어요." : ""}`); }, tick = setInterval(() => E === me && show(), 1000);
     try {
       for (let k = 0; k < n; k++) {
-        say(`영상을 듣고 있어요 (${open ? k + 1 + "번째 구간" : k + 1 + "/" + n}). 한 구간에 1분쯤 걸릴 수 있어요.`); const from = a + k * 150, to = Math.min(b, from + 150);
-        let r; try { r = await api({ action: "t_transcribe", vid: E.vid, from, to, end: Math.min(b, to + 8) }); } catch (e) { if (open && got.length) break; throw e; } if (E !== me) return; // 영상 끝을 지나면 오류가 날 수 있어요
+        part = k + 1; t0 = Date.now(); show(); const from = a + k * PART, to = Math.min(b, from + PART);
+        let r; try { r = await api({ action: "t_transcribe", vid: E.vid, from, to, end: Math.min(b, to + 8) }); } catch (e) { if (E !== me) return; if (!got.length) throw e; if (!open) lost = `${mmss(from)}부터는 못 만들었어요 (${e.message}) 잠시 후 ‘영상에서 자동으로 따기’를 다시 눌러 주세요.`; break; } if (E !== me) return; // 영상 끝을 지나면 오류가 날 수 있어요
         const p = got[got.length - 1]; // 구간 경계에서 같은 문장이 두 번 잡히면 하나만
         r.sents.forEach((s, x) => { if (!(x === 0 && p && s.s - p.s < 5 && compare(p.en, s.en).score >= 85)) got.push({ id: uid(), ...s }); });
-        if (open && !(Math.max(0, ...r.sents.map(s => s.s)) > to - 40)) break;
+        if (open && !(Math.max(0, ...r.sents.map(s => s.s)) > to - 25)) break;
       }
-      if (!got.length) throw new Error("영어 말소리를 찾지 못했어요."); E.sents = tidy(got, b); dirty = true; rows(); say(`${got.length}문장을 만들었어요. 시작 시각이 1초쯤 어긋날 수 있으니 ▶로 들어 보고, 필요하면 ‘타이밍 맞추기’를 하세요.${open ? " 끝까지 안 나왔다면 끝 시각을 적고 다시 눌러 주세요." : ""}`, "k"); autoX();
-    } catch (e) { if (E === me) say(e.message + " 아래 ‘직접 붙여 넣기’로도 만들 수 있어요.", "r"); } finally { btn.disabled = false; }
+      clearInterval(tick); if (!got.length) throw new Error("영어 말소리를 찾지 못했어요."); E.sents = tidy(got, b); dirty = true; rows(); lost ? say(`${got.length}문장까지 만들었어요. ${lost}`, "") : say(`${got.length}문장을 만들었어요. 시작 시각이 1초쯤 어긋날 수 있으니 ▶로 들어 보고, 필요하면 ‘타이밍 맞추기’를 하세요.${open ? " 끝까지 안 나왔다면 끝 시각을 적고 다시 눌러 주세요." : ""}`, "k"); autoX();
+    } catch (e) { clearInterval(tick); if (E === me) say(e.message + " 아래 ‘직접 붙여 넣기’로도 만들 수 있어요.", "r"); } finally { clearInterval(tick); btn.disabled = false; }
   },
   async paste() {
     const end = pl?.duration || 0, p = parseRaw($("#raw").value, end); if (!p.W.length) return say("스크립트를 붙여 넣어 주세요.", "r"); if (!replaceOk()) return;
@@ -235,6 +236,7 @@ const A = {
     E.open = !!o; try { E.id = (await api({ action: "t_lsave", lesson: E })).id; dirty = false; toast(o ? "저장하고 공개했어요." : "비공개로 저장했어요."); lessons(); pl?.stop(); } catch (e) { fail(e); }
   }
 };
+const PART = 75; // 한 번에 듣는 길이(초). 짧을수록 빨리 돌아와요
 const autoX = () => { if (E && !E.exprs.length) { $("#xn").value = Math.min(12, Math.max(5, Math.ceil(E.sents.length / 3))); A.xauto(); } };
 function hi() { document.querySelectorAll(".ed").forEach((e, n) => e.classList.toggle("on", n === sel)); }
 document.addEventListener("input", e => { const r = e.target.closest(".ed"), k = e.target.dataset.k; if (r && k) { E.sents[r.dataset.n][k] = k === "s" || k === "e" ? +e.target.value : e.target.value; } const x = e.target.closest(".xe"); if (x && k) { const o = E.exprs[x.dataset.x]; o[k] = k === "must" ? e.target.checked : e.target.value; if (k === "cut") $("[data-w]", x).innerHTML = where(o); }
