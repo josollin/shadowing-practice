@@ -3,12 +3,12 @@
 <title>쉐도잉 검토실 · WonderSpeak</title><link rel="icon" href="logo.png">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="style.css?v=20261226b">
+<link rel="stylesheet" href="style.css?v=20261226c">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head><body>
 <div class="top"><div class="in"><span class="logo"><b>Wonder</b><span>Speak</span><em>쉐도잉 검토실</em></span><div class="right" id="topR"></div></div></div>
 <main id="app"></main><div id="rc"></div>
-<script src="config.js?v=20261226b"></script><script src="common.js?v=20261226b"></script><script src="demo.js?v=20261226b"></script>
+<script src="config.js?v=20261226c"></script><script src="common.js?v=20261226c"></script><script src="demo.js?v=20261226c"></script>
 <script>
 let TC = "", page = "subs", ROWS = [], CUR = null, filt = "all", LES = [], STU = null, E = null, pl = null, sel = 0, syncing = false, dirty = false;
 try { TC = sessionStorage.getItem("sh_tc") || localStorage.getItem("sh_tc") || ""; } catch (e) { }
@@ -119,9 +119,9 @@ async function editor(l) {
    </div></div><div class="card"><div class="row"><h2 style="margin:0">문장 <span id="ec"></span></h2><div class="right"><button class="btn g s" data-a="print">PDF · 인쇄</button><button class="btn g" data-a="lsave" data-v="">비공개로 저장</button><button class="btn" data-a="lsave" data-v="1">저장하고 학생에게 공개</button></div></div><div id="rows" style="margin-top:12px"></div></div>
    <div class="card"><div class="row"><h2 style="margin:0">핵심 표현 <span id="xc"></span></h2><div class="right"><label class="small">개수 <input class="inp" id="xn" type="number" min="3" max="20" value="${Math.min(12, Math.max(5, Math.ceil(l.sents.length / 3)))}" style="width:76px"></label><button class="btn" data-a="xauto" id="xauto">스크립트에서 뽑기</button><button class="btn g" data-a="xadd">직접 추가</button></div></div><p class="small muted" style="margin-top:8px">학생이 외우고 시험 볼 표현이에요. ‘문장 속 모양’은 스크립트에 나온 그대로 적어야 빈칸 문제가 만들어져요.</p><div id="xm"></div><div id="xs"></div></div>`;
   rows(); audience(); pl = new Player($("#fr")); const me = pl;
-  try { await me.load(l.vid); if (pl !== me) return; for (let k = 0; l.vid && !me.duration && k < 20; k++) await wait(300); // 영상 길이는 조금 늦게 올 수 있어요
-    if (pl !== me || E !== l) return; const len = me.duration; if ($("#fb") && !$("#fb").value) $("#fb").value = len ? mmss(len) : ""; if (!$("#et").value) $("#et").value = me.yt?.getVideoData?.().title || "";
-    if (l.vid && !l.id && !l.sents.length) { if (len && len <= 900) A.auto(); else say(len ? "영상이 15분을 넘어요. 연습할 구간의 시작과 끝을 적고 ‘영상에서 자동으로 따기’를 눌러 주세요." : "영상 길이를 읽지 못했어요. 끝 시각을 적고 ‘영상에서 자동으로 따기’를 눌러 주세요.", ""); } } catch (e) { if (pl === me) $("#fr").innerHTML = `<div class="tts">${esc(e.message)}</div>`; }
+  try { await me.load(l.vid); if (pl !== me) return; if (l.vid && !me.duration) say("영상 길이를 확인하고 있어요…"); const len = l.vid ? await me.length() : 0;
+    if (pl !== me || E !== l) return; if ($("#em")) $("#em").innerHTML = ""; if ($("#fb") && !$("#fb").value && len) $("#fb").value = mmss(Math.ceil(len)); if (!$("#et").value) $("#et").value = me.yt?.getVideoData?.().title || "";
+    if (l.vid && !l.id && !l.sents.length) { if (len <= 900) A.auto(); else say("영상이 15분을 넘어요. 연습할 구간의 시작과 끝을 적고 ‘영상에서 자동으로 따기’를 눌러 주세요.", ""); } } catch (e) { if (pl === me) $("#fr").innerHTML = `<div class="tts">${esc(e.message)}</div>`; }
 }
 function xrows() {
   $("#xc").textContent = E.exprs.length + "개";
@@ -173,17 +173,19 @@ const A = {
   async edit(id) { try { editor((await api({ action: "t_lesson", id })).lesson); } catch (e) { fail(e); } },
   async ldel(id) { const l = LES.find(x => x.id === id); if (!confirm(`‘${l.title}’ 레슨을 삭제할까요? 학생 제출은 그대로 남아요.`)) return; try { await api({ action: "t_ldelete", id }); lessons(); } catch (e) { fail(e); } },
   async auto() {
-    const a = sec($("#fa").value), b = sec($("#fb").value); if (isNaN(a) || isNaN(b) || b <= a) return say("시작과 끝을 0:30처럼 적어 주세요.", "r");
+    const open = !$("#fb").value.trim(), a = sec($("#fa").value), b = open ? a + 900 : sec($("#fb").value); // 끝을 비우면 말이 끝날 때까지
+    if (isNaN(a) || isNaN(b) || b <= a) return say("시작과 끝을 0:30처럼 적어 주세요.", "r");
     if (b - a > 900) return say("한 번에 15분까지 할 수 있어요. 연습할 구간만 골라 주세요.", "r");
     if (!replaceOk()) return; const me = E, btn = $("#auto"), n = Math.ceil((b - a) / 150), got = []; btn.disabled = true;
     try {
       for (let k = 0; k < n; k++) {
-        say(`영상을 듣고 있어요 (${k + 1}/${n}). 한 구간에 1분쯤 걸릴 수 있어요.`); const from = a + k * 150, to = Math.min(b, from + 150);
-        const r = await api({ action: "t_transcribe", vid: E.vid, from, to, end: Math.min(b, to + 8) }); if (E !== me) return;
+        say(`영상을 듣고 있어요 (${open ? k + 1 + "번째 구간" : k + 1 + "/" + n}). 한 구간에 1분쯤 걸릴 수 있어요.`); const from = a + k * 150, to = Math.min(b, from + 150);
+        let r; try { r = await api({ action: "t_transcribe", vid: E.vid, from, to, end: Math.min(b, to + 8) }); } catch (e) { if (open && got.length) break; throw e; } if (E !== me) return; // 영상 끝을 지나면 오류가 날 수 있어요
         const p = got[got.length - 1]; // 구간 경계에서 같은 문장이 두 번 잡히면 하나만
         r.sents.forEach((s, x) => { if (!(x === 0 && p && s.s - p.s < 5 && compare(p.en, s.en).score >= 85)) got.push({ id: uid(), ...s }); });
+        if (open && !(Math.max(0, ...r.sents.map(s => s.s)) > to - 40)) break;
       }
-      if (!got.length) throw new Error("영어 말소리를 찾지 못했어요."); E.sents = tidy(got, b); dirty = true; rows(); say(`${got.length}문장을 만들었어요. 시작 시각이 1초쯤 어긋날 수 있으니 ▶로 들어 보고, 필요하면 ‘타이밍 맞추기’를 하세요.`, "k"); autoX();
+      if (!got.length) throw new Error("영어 말소리를 찾지 못했어요."); E.sents = tidy(got, b); dirty = true; rows(); say(`${got.length}문장을 만들었어요. 시작 시각이 1초쯤 어긋날 수 있으니 ▶로 들어 보고, 필요하면 ‘타이밍 맞추기’를 하세요.${open ? " 끝까지 안 나왔다면 끝 시각을 적고 다시 눌러 주세요." : ""}`, "k"); autoX();
     } catch (e) { if (E === me) say(e.message + " 아래 ‘직접 붙여 넣기’로도 만들 수 있어요.", "r"); } finally { btn.disabled = false; }
   },
   async paste() {

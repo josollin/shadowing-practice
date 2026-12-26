@@ -107,6 +107,14 @@ class Player {
     });
   }
   get duration() { return this.yt?.getDuration?.() || 0; }
+  /* 유튜브는 재생을 시작해야 길이를 알려 줄 때가 있어서, 소리를 끄고 잠깐 틀었다가 멈춰요 */
+  async length() {
+    if (!this.yt || this.duration) return this.duration;
+    const me = this.run, yt = this.yt; yt.mute?.(); yt.playVideo();
+    for (let k = 0; k < 40 && !this.duration && me === this.run; k++) await wait(200);
+    if (me === this.run) { yt.pauseVideo(); yt.seekTo(0, true); } yt.unMute?.();
+    return this.duration;
+  }
   get now() { return this.yt?.getCurrentTime?.() || 0; }
   stop() { this.run++; if (this.yt) this.yt.pauseVideo?.(); else { try { speechSynthesis.cancel(); } catch (e) { } this.box.firstChild?.classList.remove("on"); } }
   /* 문장 하나를 재생하고, 끝까지 재생되면 true */
