@@ -22,23 +22,27 @@ const SAMPLE_SUB = { id: "ex1", name: "예시 학생", lid: "sample", title: SAM
   w: { s3: { t: "I have done this for about three months.", s: 70, n: 1, ai: { v: "ok", fix: "I've been doing this for about three months.", why: "뜻은 통해요. 지금도 계속하고 있다는 느낌을 살리려면 현재완료진행이 더 자연스러워요." } } } } };
 async function demoServer(b) {
   await wait(150);
-  const K = "sh_demo2", D = LS.get(K, null) || { lessons: [SAMPLE], subs: [SAMPLE_SUB] };
+  const K = "sh_demo2", D = LS.get(K, null) || { lessons: [SAMPLE], subs: [SAMPLE_SUB] }; D.students ||= [{ sk: "demo1", name: "예시 학생", memo: "기본과정" }, { sk: "demo2", name: "예시 학생 2", memo: "conversation" }];
   const save = () => { if (!LS.set(K, D)) throw new Error("브라우저 저장 공간을 쓸 수 없어요."); };
-  const cut = l => ({ id: l.id, title: l.title, level: l.level, vid: l.vid, open: l.open, n: l.sents.length });
+  const cut = l => ({ id: l.id, title: l.title, level: l.level, vid: l.vid, open: l.open, n: l.sents.length, to: l.to || null });
+  const me = b.sk && D.students.find(s => s.sk === b.sk), see = l => l.open && (!l.to || (me && l.to.includes(me.sk))); if (b.sk && b.action[1] !== "_" && !me) throw new Error("개인 링크의 코드가 맞지 않아요. 선생님께 새 링크를 받아 주세요.");
   const les = D.lessons.find(l => l.id === b.id), sub = D.subs.find(s => s.id === b.id), ok = o => ({ ok: true, ...o });
   switch (b.action) {
-    case "lessons": return ok({ lessons: D.lessons.filter(l => l.open).map(cut) });
-    case "lesson": case "t_lesson": if (!les) throw new Error("레슨을 찾을 수 없어요."); return ok({ lesson: les });
-    case "submit": { const id = uid(), l = D.lessons.find(x => x.id === b.lid); D.subs.unshift({ id, name: b.name, lid: b.lid, title: l.title, sents: l.sents, exprs: l.exprs || [], ts: new Date().toLocaleString("ko-KR"), status: "확인 전", res: b.res, audio: [], teacher: null }); save(); return ok({ id }); }
+    case "lessons": return ok({ lessons: D.lessons.filter(see).map(l => ({ ...cut(l), to: undefined, mine: !!l.to })), me: me?.name });
+    case "lesson": case "t_lesson": if (!les || (b.action === "lesson" && !see(les))) throw new Error("레슨을 찾을 수 없어요."); return ok({ lesson: les });
+    case "submit": { const id = uid(), l = D.lessons.find(x => x.id === b.lid); D.subs.unshift({ id, sk: me?.sk || "", name: me?.name || b.name, lid: b.lid, title: l.title, sents: l.sents, exprs: l.exprs || [], ts: new Date().toLocaleString("ko-KR"), status: "확인 전", res: b.res, audio: [], teacher: null }); save(); return ok({ id }); }
     case "audio": await DB.set("demo_" + b.id + "_" + b.sid, fromB64(b.data, "audio/wav")); sub.audio.push(b.sid); save(); return ok();
     case "t_login": return ok();
-    case "t_list": return ok({ rows: D.subs.map(({ id, name, title, ts, status }) => ({ id, name, title, ts, status })) });
+    case "t_list": return ok({ rows: D.subs.map(({ id, name, title, ts, status, sk }) => ({ id, name, title, ts, status, sk: sk || "" })) });
     case "t_get": return ok({ row: sub });
     case "t_audio": { const a = await DB.get("demo_" + b.id + "_" + b.sid); if (!a) throw new Error("녹음을 찾을 수 없어요."); return ok({ data: await toB64(a) }); }
     case "t_save": Object.assign(sub, { teacher: b.teacher, status: b.status }); save(); return ok();
     case "t_delete": D.subs = D.subs.filter(s => s.id !== b.id); save(); return ok();
     case "t_lessons": return ok({ lessons: D.lessons.map(cut) });
     case "t_lsave": { const l = b.lesson; l.id ||= uid(); const i = D.lessons.findIndex(x => x.id === l.id); i < 0 ? D.lessons.unshift(l) : D.lessons[i] = l; save(); return ok({ id: l.id }); }
+    case "t_students": return ok({ students: D.students });
+    case "t_ssave": { let s = D.students.find(x => x.sk === b.sk); if (!s) D.students.push(s = { sk: uid() }); s.name = b.name; s.memo = b.memo; save(); return ok({ sk: s.sk }); }
+    case "t_sdelete": D.students = D.students.filter(s => s.sk !== b.sk); save(); return ok();
     case "t_ldelete": D.lessons = D.lessons.filter(l => l.id !== b.id); save(); return ok();
   }
   throw new Error("이 기능은 서버를 연결하면 쓸 수 있어요.");

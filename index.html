@@ -12,10 +12,14 @@
 let ME = LS.get("sh_me", { name: "", code: "" }), LIST = [], L = null, P = null, pl = null, tab = "listen", i = 0, busy = false, V = {}, X = null;
 const app = $("#app"), sent = () => L.sents[i];
 const TABS = [["listen", "듣기"], ["d", "받아쓰기"], ["r", "따라 말하기"], ["w", "영작"], ["x", "표현"], ["send", "제출"]];
-const api = b => callServer({ code: ME.code, ...b });
+const api = b => callServer({ code: ME.code, sk: ME.sk || undefined, ...b });
+const KEY = id => (ME.sk ? ME.sk + "_" : "") + id; // 학원 컴퓨터를 같이 써도 학생끼리 기록이 섞이지 않게
+/* 개인 링크 (#s=코드)로 들어오면 이름을 묻지 않아요 */
+function fromLink() { const m = location.hash.match(/^#s=(\w{4,20})$/); if (m && m[1] !== ME.sk) { ME = { name: "", code: "", sk: m[1] }; LS.set("sh_me", ME); } }
+fromLink(); addEventListener("hashchange", () => location.reload());
 if (DEMO) document.body.insertAdjacentHTML("afterbegin", `<div class="demo">체험 모드예요. 연습 기록은 이 브라우저에만 저장돼요.</div>`);
 
-function topBar() { $("#topR").innerHTML = ME.name ? `<span class="small"><b>${esc(ME.name)}</b> 님</span><button class="btn g s" data-a="rename">이름 바꾸기</button>` : ""; }
+function topBar() { $("#topR").innerHTML = ME.name ? `<span class="small"><b>${esc(ME.name)}</b> 님</span><button class="btn g s" data-a="rename">${ME.sk ? "나가기" : "이름 바꾸기"}</button>` : ""; }
 function login(msg) {
   topBar();
   app.innerHTML = `<form class="card" id="lf" style="max-width:430px;margin:34px auto"><h1>오늘은 누가 연습하나요?</h1><p class="muted">선생님이 알아볼 수 있게 이름을 적어 주세요.</p>
@@ -24,16 +28,16 @@ function login(msg) {
   ${msg ? `<div class="note r">${esc(msg)}</div>` : ""}<button class="btn" style="width:100%;margin-top:16px">연습 시작하기</button></form>`;
   $("#lf").onsubmit = e => { e.preventDefault(); ME = { name: $("#nm").value.trim(), code: $("#cd")?.value.trim() || "" }; if (!ME.name) return; LS.set("sh_me", ME); home(); };
 }
-const prog = id => LS.get("sh_p_" + id, { d: {}, r: {}, w: {} });
-const saveP = () => LS.set("sh_p_" + L.id, P);
+const prog = id => LS.get("sh_p_" + KEY(id), { d: {}, r: {}, w: {} });
+const saveP = () => LS.set("sh_p_" + KEY(L.id), P);
 async function home() {
-  await halt(); pl = null; L = null; X = null; topBar(); if (!ME.name) return login();
+  await halt(); pl = null; L = null; X = null; topBar(); if (!ME.name && !ME.sk) return login();
   app.innerHTML = `<p class="muted">영상을 불러오고 있어요…</p>`;
-  try { LIST = (await api({ action: "lessons" })).lessons; }
-  catch (e) { if (/코드/.test(e.message)) return login(e.message); app.innerHTML = `<div class="note r">${esc(e.message)}</div><button class="btn" data-a="home">다시 불러오기</button>`; return; }
+  try { const r = await api({ action: "lessons" }); LIST = r.lessons; if (r.me && r.me !== ME.name) { ME.name = r.me; LS.set("sh_me", ME); } topBar(); }
+  catch (e) { if (/코드/.test(e.message)) { if (ME.sk) { ME = { name: "", code: "" }; LS.set("sh_me", ME); history.replaceState(null, "", location.pathname); } return login(e.message); } app.innerHTML = `<div class="note r">${esc(e.message)}</div><button class="btn" data-a="home">다시 불러오기</button>`; return; }
   app.innerHTML = `<h1>어떤 영상으로 연습할까요?</h1><p class="muted">듣고, 받아쓰고, 따라 말하고, 한글을 보고 영어로 써 보세요.</p>
   ${LIST.length ? `<div class="list">${LIST.map(l => { const p = prog(l.id), n = ["d", "r", "w"].reduce((x, k) => x + Object.keys(p[k]).length, 0), pc = Math.min(100, Math.round(100 * n / (l.n * 3)));
-    return `<button class="les" data-a="open" data-v="${esc(l.id)}"><span class="th" ${l.vid ? `style="background-image:url(https://i.ytimg.com/vi/${esc(l.vid)}/hqdefault.jpg)"` : ""}>${l.vid ? "" : "음성 체험 레슨"}</span><span class="bd"><b>${esc(l.title)}</b><span class="row"><span class="pill">${esc(l.level || "전체")}</span><span class="small muted">${l.n}문장${n ? ` · ${pc}% 연습함` : ""}${p.x ? ` · 표현 시험 ${p.x.s}점` : ""}</span></span><span class="pg"><i style="width:${pc}%"></i></span></span></button>`; }).join("")}</div>` : `<div class="card" style="margin-top:18px">아직 올라온 영상이 없어요. 선생님이 영상을 올리면 여기에 보여요.</div>`}`;
+    return `<button class="les" data-a="open" data-v="${esc(l.id)}"><span class="th" ${l.vid ? `style="background-image:url(https://i.ytimg.com/vi/${esc(l.vid)}/hqdefault.jpg)"` : ""}>${l.vid ? "" : "음성 체험 레슨"}</span><span class="bd"><b>${esc(l.title)}</b><span class="row">${l.mine ? `<span class="pill o">나에게 온 영상</span>` : ""}<span class="pill">${esc(l.level || "전체")}</span><span class="small muted">${l.n}문장${n ? ` · ${pc}% 연습함` : ""}${p.x ? ` · 표현 시험 ${p.x.s}점` : ""}</span></span><span class="pg"><i style="width:${pc}%"></i></span></span></button>`; }).join("")}</div>` : `<div class="card" style="margin-top:18px">아직 올라온 영상이 없어요. 선생님이 영상을 올리면 여기에 보여요.</div>`}`;
 }
 async function open(id) {
   app.innerHTML = `<p class="muted">레슨을 여는 중이에요…</p>`;
@@ -83,7 +87,7 @@ function vRec() {
   ${V.txt === false ? `<p class="muted">글자를 가렸어요. 귀로만 듣고 따라 해 보세요.</p>` : `<div class="en" lang="en">${esc(s.en)}</div><div class="ko">${esc(s.ko)}</div>`}<button class="btn g s" data-a="txt">글자 ${V.txt === false ? "보기" : "가리기"}</button>
   <div class="rec"><button class="mic" id="mic" data-a="mic" ${busy === "save" ? "disabled" : ""}>${busy === true ? "멈춤" : "녹음"}</button><div class="muted small" id="ms">${busy === "save" ? "녹음을 확인하고 있어요…" : busy ? "녹음하고 있어요. 다 말하면 ‘멈춤’을 누르세요." : V.sync ? "이어폰을 끼고 ‘녹음’을 누르면 영상이 함께 나와요. 끝나면 저절로 멈춰요." : "먼저 문장을 듣고, ‘녹음’을 누른 다음 따라 말하세요."}</div></div>${busy ? "" : out}${nav()}`;
 }
-async function showAudio() { const s = sent(), a = $("#aud"); if (!a) return; const b = await DB.get(L.id + "_" + s.id); if (b && a.isConnected && sent() === s) a.innerHTML = `<label class="small muted">내 녹음</label><br><audio controls src="${URL.createObjectURL(b)}"></audio>`; }
+async function showAudio() { const s = sent(), a = $("#aud"); if (!a) return; const b = await DB.get(KEY(L.id) + "_" + s.id); if (b && a.isConnected && sent() === s) a.innerHTML = `<label class="small muted">내 녹음</label><br><audio controls src="${URL.createObjectURL(b)}"></audio>`; }
 const VN = { good: ["k", "아주 좋아요"], ok: ["", "뜻이 통해요"], fix: ["o", "고쳐 봐요"] };
 const aiBox = a => `<div class="note ${a.v === "fix" ? "" : "k"}"><span class="pill ${VN[a.v]?.[0]}">${VN[a.v]?.[1] || ""}</span> ${esc(a.why)}${a.fix ? `<div lang="en" style="margin-top:6px"><b>${esc(a.fix)}</b></div>` : ""}</div>`;
 function vWrite() {
@@ -137,7 +141,7 @@ async function finishRec() {
   if (!Rec.on || busy !== true) return; const s = sent(); busy = "save"; render();
   try {
     const r = await Rec.stop(); if (!r.voiced) throw new Error("목소리가 들리지 않았어요. 마이크를 확인하고 다시 녹음해 주세요.");
-    await DB.set(L.id + "_" + s.id, r.blob);
+    await DB.set(KEY(L.id) + "_" + s.id, r.blob);
     if (!r.text && L.voiceAi) try { r.text = (await api({ action: "vcheck", data: await toB64(r.blob) })).text; } catch (e) { }
     P.r[s.id] = { t: r.text.slice(0, 600), s: r.text ? compare(s.en, r.text).score : 0, dur: r.voiced, n: (P.r[s.id]?.n || 0) + 1 }; delete P.pend; saveP();
   } catch (e) { toast(e.message || "녹음을 저장하지 못했어요."); }
@@ -148,7 +152,7 @@ const A = {
   xstart(re) { if (busy) return; pl?.stop(); const q = re ? P.x.items.filter(q => !q.ok && !q.re && exOf(q)).map(({ id, k }) => ({ id, k })) : questions(); if (!q.length) return; X = { q, k: 0, re: !!re }; render(); $("#tx")?.focus(); },
   xnext() { const q = X.q[X.k], x = exOf(q); q.t = $("#tx").value.trim().slice(0, 200); q.ok = !!q.t && (q.k === "gap" ? compare(x.cut, q.t).score === 100 : exprOk(x, q.t)); if (++X.k < X.q.length) { render(); $("#tx").focus(); } else endExam(); },
   xquit() { if (!stay()) { X = null; render(); } }, xhide() { V.xh = !V.xh; render(); }, xsay(id) { pl?.seg(L.sents.find(s => s.id === id)); },
-  rename() { if (stay()) return; X = null; halt().then(() => login()); }, open,
+  rename() { if (stay()) return; X = null; if (ME.sk) { ME = { name: "", code: "" }; LS.set("sh_me", ME); history.replaceState(null, "", location.pathname); } halt().then(() => login()); }, open,
   play: () => X ? toast("시험 중에는 들을 수 없어요.") : pl?.seg(sent()), stop: () => pl?.stop(),
   rate() { const r = [1, .75, .5]; pl.rate = r[(r.indexOf(pl.rate) + 1) % 3]; $("#rate").textContent = "속도 " + (pl.rate === 1 ? "1.0" : pl.rate) + "×"; },
   async tab(v) { if (stay()) return; X = null; await halt(); tab = v; V = { sync: V.sync, ko: V.ko, hide: V.hide }; render(); },
@@ -187,7 +191,7 @@ const A = {
         P.pend = { id: r.id, left: ids.filter(x => P.r[x]) }; saveP();
       }
       const all = P.pend.left.length;
-      while (P.pend.left.length) { const sid = P.pend.left[0], b = await DB.get(L.id + "_" + sid); say(`녹음을 보내고 있어요 (${all - P.pend.left.length + 1}/${all}). 화면을 닫지 마세요.`); if (b) await api({ action: "audio", id: P.pend.id, sid, data: await toB64(b) }); P.pend.left.shift(); saveP(); }
+      while (P.pend.left.length) { const sid = P.pend.left[0], b = await DB.get(KEY(L.id) + "_" + sid); say(`녹음을 보내고 있어요 (${all - P.pend.left.length + 1}/${all}). 화면을 닫지 마세요.`); if (b) await api({ action: "audio", id: P.pend.id, sid, data: await toB64(b) }); P.pend.left.shift(); saveP(); }
       delete P.pend; P.sent = new Date().toLocaleString("ko-KR"); saveP(); busy = false; if (tab === "send") { render(); say("제출했어요. 선생님이 확인할 거예요.", "k"); }
     } catch (e) { busy = false; if (tab === "send") { render(); say(e.message + (P.pend ? " 답안은 전달됐고, 남은 녹음은 이어서 보낼 수 있어요." : ""), "r"); } }
   }

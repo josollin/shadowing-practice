@@ -10,7 +10,7 @@
 <main id="app"></main><div id="rc"></div>
 <script src="config.js"></script><script src="common.js"></script><script src="demo.js"></script>
 <script>
-let TC = "", page = "subs", ROWS = [], CUR = null, filt = "all", LES = [], E = null, pl = null, sel = 0, syncing = false, dirty = false;
+let TC = "", page = "subs", ROWS = [], CUR = null, filt = "all", LES = [], STU = null, E = null, pl = null, sel = 0, syncing = false, dirty = false;
 try { TC = sessionStorage.getItem("sh_tc") || localStorage.getItem("sh_tc") || ""; } catch (e) { }
 const app = $("#app"), api = b => callServer({ ...b, tcode: TC });
 if (DEMO) document.body.insertAdjacentHTML("afterbegin", `<div class="demo">체험 모드예요. 서버를 연결하면 비밀번호를 아는 사람만 들어올 수 있어요.</div>`);
@@ -25,8 +25,8 @@ function login(msg) {
 const leave = () => !dirty || confirm("저장하지 않은 내용이 있어요. 저장하지 않고 나갈까요?");
 function shell() {
   pl?.stop(); pl = null; dirty = false; syncing = false;
-  $("#topR").innerHTML = `<button class="btn s ${page === "subs" ? "on" : "g"}" data-a="page" data-v="subs">학생 제출</button><button class="btn s ${page === "les" ? "on" : "g"}" data-a="page" data-v="les">영상 관리</button>${DEMO ? "" : `<button class="btn g s" data-a="logout">로그아웃</button>`}`;
-  page === "subs" ? subs() : lessons();
+  $("#topR").innerHTML = `<button class="btn s ${page === "subs" ? "on" : "g"}" data-a="page" data-v="subs">학생 제출</button><button class="btn s ${page === "les" ? "on" : "g"}" data-a="page" data-v="les">영상 관리</button><button class="btn s ${page === "stu" ? "on" : "g"}" data-a="page" data-v="stu">학생 관리</button>${DEMO ? "" : `<button class="btn g s" data-a="logout">로그아웃</button>`}`;
+  ({ subs, les: lessons, stu: studs })[page]();
 }
 const fail = e => { if (/비밀번호/.test(e.message)) { forget(); login(e.message); } else toast(e.message); };
 
@@ -73,23 +73,52 @@ function reportCard() {
   return html2canvas($("#rc .rc"), { scale: 2, backgroundColor: "#fff" });
 }
 
+/* ── 학생 관리와 개인 링크 ── */
+const OLD = "학생별 기능을 쓰려면 Apps Script의 Code.gs를 새 코드로 바꾸고 새 버전으로 배포해 주세요.";
+async function loadStu() { try { STU = (await api({ action: "t_students" })).students; } catch (e) { STU = null; if (!/알 수 없는/.test(e.message)) throw e; } }
+const linkOf = s => new URL("index.html", location.href.split("#")[0]).href.replace(/index\.html$/, DEMO ? "index.html" : "") + "#s=" + s.sk;
+const toLabel = to => !to ? "모든 학생" : to.map(k => (STU || []).find(s => s.sk === k)?.name).filter(Boolean).join(", ") || "볼 학생 없음";
+async function studs() {
+  app.innerHTML = `<p class="muted">불러오고 있어요…</p>`;
+  try { await loadStu(); if (STU) [LES, ROWS] = [(await api({ action: "t_lessons" })).lessons, (await api({ action: "t_list" })).rows]; } catch (e) { return fail(e); }
+  if (page !== "stu") return;
+  if (!STU) { app.innerHTML = `<div class="note">${OLD}</div>`; return; }
+  app.innerHTML = `<div class="card"><h1>학생 추가하기</h1><p class="muted">학생마다 개인 링크가 하나씩 생겨요. 그 링크로 들어온 학생에게는 지정한 영상과 모두에게 공개한 영상만 보여요.</p><form class="row" id="sf"><input class="inp" id="sn" style="flex:1 1 150px;width:auto" placeholder="이름" aria-label="이름" maxlength="20" required><input class="inp" id="sm2" style="flex:2 1 200px;width:auto" placeholder="메모 (선택)" aria-label="메모" maxlength="60"><button class="btn">추가</button></form></div>
+  <h2 style="margin-top:22px">학생 ${STU.length}명</h2>${STU.map(s => { const v = LES.filter(l => l.to?.includes(s.sk)), r = ROWS.filter(x => x.sk === s.sk); return `<div class="card"><div class="row"><h3 style="margin:0">${esc(s.name)}</h3><span class="small muted">${esc(s.memo)}</span><div class="right"><button class="btn s" data-a="slink" data-v="${esc(s.sk)}">개인 링크 복사</button><button class="btn g s" data-a="spick" data-v="${esc(s.sk)}">영상 지정</button><button class="btn g s" data-a="sedit" data-v="${esc(s.sk)}">수정</button><button class="btn r s" data-a="sdel" data-v="${esc(s.sk)}">삭제</button></div></div>
+   <div class="row" style="margin-top:10px">${v.map(l => `<span class="pill ${l.open ? "" : "g"}">${esc(l.title)}${l.open ? "" : " (비공개)"}</span>`).join("") || `<span class="small muted">따로 지정한 영상이 없어요.</span>`}</div><div class="small muted" style="margin-top:8px">${r.length ? `제출 ${r.length}번, 최근 ${esc(r[0].ts)}` : "아직 제출이 없어요."}</div></div>`; }).join("") || `<p class="muted">아직 등록한 학생이 없어요.</p>`}`;
+  $("#sf").onsubmit = async e => { e.preventDefault(); const name = $("#sn").value.trim(); if (!name) return; if (STU.some(s => s.name === name) && !confirm(`${name} 님이 이미 있어요. 같은 이름으로 한 명 더 추가할까요?`)) return; const b = $("#sf button"); b.disabled = true; try { await api({ action: "t_ssave", name, memo: $("#sm2").value.trim() }); studs(); } catch (x) { b.disabled = false; fail(x); } };
+}
+/* 고르기 창: 저장을 누르면 고른 값의 배열, 닫으면 null */
+function pickDialog(title, desc, items, on) {
+  return new Promise(ok => {
+    const d = document.createElement("dialog"); let out = null;
+    d.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${esc(desc)}</p><div class="opt" style="max-height:50vh;overflow:auto">${items.map(x => `<label><input type="checkbox" value="${esc(x.v)}" ${on.includes(x.v) ? "checked" : ""}><span><b>${esc(x.t)}</b><span class="small muted">${esc(x.s)}</span></span></label>`).join("")}</div><div class="row"><button class="btn" id="po">저장</button><button class="btn g" id="px">닫기</button></div>`;
+    document.body.appendChild(d); d.showModal(); d.onclose = () => { d.remove(); ok(out); }; $("#px", d).onclick = () => d.close(); $("#po", d).onclick = () => { out = [...d.querySelectorAll("input:checked")].map(x => x.value); d.close(); };
+  });
+}
+/* 편집 화면의 ‘볼 학생’ */
+function audience() {
+  const e = $("#aud"); if (!e) return;
+  e.innerHTML = !STU ? `<div class="note">${OLD}</div>` : `<div class="row"><button class="btn s ${E.to ? "g" : "on"}" data-a="aud1" data-v="">모든 학생</button><button class="btn s ${E.to ? "on" : "g"}" data-a="aud1" data-v="1">고른 학생만</button></div>${!E.to ? "" : STU.length ? `<div class="row" style="margin-top:10px">${STU.map(s => `<button class="btn s ${E.to.includes(s.sk) ? "on" : "g"}" aria-pressed="${E.to.includes(s.sk)}" data-a="aud2" data-v="${esc(s.sk)}">${E.to.includes(s.sk) ? "✓ " : ""}${esc(s.name)}</button>`).join("")}</div>` : `<p class="small muted" style="margin-top:8px">‘학생 관리’에서 학생을 먼저 추가해 주세요.</p>`}`;
+}
+
 /* ── 영상 관리 ── */
 async function lessons() {
-  E = null; app.innerHTML = `<p class="muted">불러오고 있어요…</p>`; try { LES = (await api({ action: "t_lessons" })).lessons; } catch (e) { return fail(e); }
+  E = null; app.innerHTML = `<p class="muted">불러오고 있어요…</p>`; try { await loadStu(); LES = (await api({ action: "t_lessons" })).lessons; } catch (e) { return fail(e); }
   app.innerHTML = `<div class="card"><h1>새 영상 추가하기</h1><p class="muted">유튜브 링크를 넣으면 스크립트, 번역, 핵심 표현을 저절로 만들어요.</p><form class="row" id="nf"><input class="inp" id="url" style="flex:1 1 280px;width:auto" placeholder="https://www.youtube.com/watch?v=…" aria-label="유튜브 링크"><button class="btn">영상 불러오기</button></form></div>
-  <h2 style="margin-top:22px">등록한 영상 ${LES.length}개</h2><div class="list">${LES.map(l => `<div class="les"><div class="th" ${l.vid ? `style="background-image:url(https://i.ytimg.com/vi/${esc(l.vid)}/hqdefault.jpg)"` : ""}>${l.vid ? "" : "음성 체험 레슨"}</div><div class="bd"><b>${esc(l.title)}</b><div class="row"><span class="pill ${l.open ? "k" : "g"}">${l.open ? "학생에게 공개" : "비공개"}</span><span class="small muted">${esc(l.level || "")} ${l.n}문장</span></div><div class="row"><button class="btn g s" data-a="edit" data-v="${esc(l.id)}">수정</button><button class="btn r s" data-a="ldel" data-v="${esc(l.id)}">삭제</button></div></div></div>`).join("")}</div>`;
+  <h2 style="margin-top:22px">등록한 영상 ${LES.length}개</h2><div class="list">${LES.map(l => `<div class="les"><div class="th" ${l.vid ? `style="background-image:url(https://i.ytimg.com/vi/${esc(l.vid)}/hqdefault.jpg)"` : ""}>${l.vid ? "" : "음성 체험 레슨"}</div><div class="bd"><b>${esc(l.title)}</b><div class="row"><span class="pill ${l.open ? "k" : "g"}">${l.open ? "학생에게 공개" : "비공개"}</span><span class="small muted">${esc(l.level || "")} ${l.n}문장</span></div>${STU ? `<div class="small">볼 학생: <b>${esc(toLabel(l.to))}</b></div>` : ""}<div class="row"><button class="btn g s" data-a="edit" data-v="${esc(l.id)}">수정</button><button class="btn r s" data-a="ldel" data-v="${esc(l.id)}">삭제</button></div></div></div>`).join("")}</div>`;
   $("#nf").onsubmit = e => { e.preventDefault(); const v = ytId($("#url").value); if (!v) return toast("유튜브 링크를 다시 확인해 주세요."); editor({ id: "", vid: v, title: "", level: "", open: false, sents: [] }); };
 }
 async function editor(l) {
   l.exprs ||= []; E = l; sel = 0; dirty = false;
   app.innerHTML = `<div class="work"><div class="vid"><div class="frame" id="fr"></div>
    <div class="row" style="margin-top:10px"><button class="btn" data-a="sy" id="sy">타이밍 맞추기</button><button class="btn g" data-a="estop">멈추기</button></div><p class="small muted" id="syh" style="margin-top:8px">문장이 영상과 어긋나면 써 보세요. 영상이 흐르는 동안 새 문장이 시작될 때마다 스페이스바를 누르면 돼요.</p></div>
-   <div><div class="card"><button class="btn g s" data-a="page" data-v="les">목록으로</button><label class="f" for="et">제목</label><input class="inp" id="et" value="${esc(l.title)}" maxlength="90"><label class="f" for="el">단계</label><input class="inp" id="el" list="lv" value="${esc(l.level)}" maxlength="20" placeholder="기초, 기본, 조동사, conversation"><datalist id="lv"><option>기초<option>기본<option>조동사<option>conversation</datalist></div>
+   <div><div class="card"><button class="btn g s" data-a="page" data-v="les">목록으로</button><label class="f" for="et">제목</label><input class="inp" id="et" value="${esc(l.title)}" maxlength="90"><label class="f" for="el">단계</label><input class="inp" id="el" list="lv" value="${esc(l.level)}" maxlength="20" placeholder="기초, 기본, 조동사, conversation"><datalist id="lv"><option>기초<option>기본<option>조동사<option>conversation</datalist><label class="f">볼 학생</label><div id="aud"></div></div>
    ${l.vid ? `<div class="card"><h2>스크립트 만들기</h2><div class="row"><label class="small">시작 <input class="inp" id="fa" value="0:00" style="width:84px"></label><label class="small">끝 <input class="inp" id="fb" value="" style="width:84px"></label><button class="btn" data-a="auto" id="auto">영상에서 자동으로 따기</button></div>
     <details style="margin-top:12px"><summary><b>자동으로 안 되면 직접 붙여 넣기</b></summary><p class="small muted" style="margin-top:8px">유튜브 영상 설명에서 ‘스크립트 표시’를 누르고, 시간과 글자를 함께 복사해 붙여 넣으세요.</p><textarea class="inp" id="raw" rows="6" aria-label="복사한 스크립트" placeholder="0:01&#10;Hi everyone, welcome back…"></textarea><button class="btn g" data-a="paste" style="margin-top:8px">문장으로 정리하고 번역하기</button></details><div id="em"></div></div>` : ""}
    </div></div><div class="card"><div class="row"><h2 style="margin:0">문장 <span id="ec"></span></h2><div class="right"><button class="btn g s" data-a="print">PDF · 인쇄</button><button class="btn g" data-a="lsave" data-v="">비공개로 저장</button><button class="btn" data-a="lsave" data-v="1">저장하고 학생에게 공개</button></div></div><div id="rows" style="margin-top:12px"></div></div>
    <div class="card"><div class="row"><h2 style="margin:0">핵심 표현 <span id="xc"></span></h2><div class="right"><label class="small">개수 <input class="inp" id="xn" type="number" min="3" max="20" value="${Math.min(12, Math.max(5, Math.ceil(l.sents.length / 3)))}" style="width:76px"></label><button class="btn" data-a="xauto" id="xauto">스크립트에서 뽑기</button><button class="btn g" data-a="xadd">직접 추가</button></div></div><p class="small muted" style="margin-top:8px">학생이 외우고 시험 볼 표현이에요. ‘문장 속 모양’은 스크립트에 나온 그대로 적어야 빈칸 문제가 만들어져요.</p><div id="xm"></div><div id="xs"></div></div>`;
-  rows(); pl = new Player($("#fr")); const me = pl;
+  rows(); audience(); pl = new Player($("#fr")); const me = pl;
   try { await me.load(l.vid); if (pl !== me) return; for (let k = 0; l.vid && !me.duration && k < 20; k++) await wait(300); // 영상 길이는 조금 늦게 올 수 있어요
     if (pl !== me || E !== l) return; const len = me.duration; if ($("#fb") && !$("#fb").value) $("#fb").value = len ? mmss(len) : ""; if (!$("#et").value) $("#et").value = me.yt?.getVideoData?.().title || "";
     if (l.vid && !l.id && !l.sents.length) { if (len && len <= 900) A.auto(); else say(len ? "영상이 15분을 넘어요. 연습할 구간의 시작과 끝을 적고 ‘영상에서 자동으로 따기’를 눌러 주세요." : "영상 길이를 읽지 못했어요. 끝 시각을 적고 ‘영상에서 자동으로 따기’를 눌러 주세요.", ""); } } catch (e) { if (pl === me) $("#fr").innerHTML = `<div class="tts">${esc(e.message)}</div>`; }
@@ -186,11 +215,21 @@ const A = {
   cut(n) { n = +n; const s = E.sents[n], ta = $(`.ed[data-n="${n}"] [data-k=en]`), c = ta.selectionStart; if (!s.en.slice(0, c).trim() || !s.en.slice(c).trim()) return toast("영어 문장에서 나눌 자리를 먼저 눌러 주세요."); const m = +(s.s + (s.e - s.s) * c / s.en.length).toFixed(1); E.sents.splice(n, 1, { ...s, en: s.en.slice(0, c).trim(), e: m }, { id: uid(), en: s.en.slice(c).trim(), ko: "", s: m, e: s.e }); dirty = true; rows(); },
   join(n) { n = +n; const a = E.sents[n], b = E.sents[n + 1]; E.sents.splice(n, 2, { ...a, en: a.en + " " + b.en, ko: (a.ko + " " + b.ko).trim(), e: b.e }); dirty = true; rows(); },
   rm(n) { E.sents.splice(+n, 1); dirty = true; rows(); }, print() { if (!E.sents.length) return toast("인쇄할 문장이 없어요."); printDialog({ ...E, title: $("#et").value }); },
+  aud1(v) { E.to = v ? E.to || [] : null; dirty = true; audience(); }, aud2(k) { E.to = E.to.includes(k) ? E.to.filter(x => x !== k) : [...E.to, k]; dirty = true; audience(); },
+  async slink(k) { const s = STU.find(x => x.sk === k), u = linkOf(s); try { await navigator.clipboard.writeText(u); toast(`${s.name} 님의 링크를 복사했어요.`); } catch (e) { prompt("이 링크를 복사해 주세요.", u); } },
+  async sedit(k) { const s = STU.find(x => x.sk === k), name = prompt("학생 이름", s.name); if (name === null) return; const memo = prompt("메모", s.memo); if (memo === null) return; if (!name.trim()) return toast("이름을 적어 주세요."); try { await api({ action: "t_ssave", sk: k, name: name.trim(), memo: memo.trim() }); studs(); } catch (e) { fail(e); } },
+  async sdel(k) { const s = STU.find(x => x.sk === k); if (!confirm(`${s.name} 님을 명단에서 삭제할까요? 개인 링크는 바로 막히고, 지금까지의 제출은 그대로 남아요.`)) return; try { await api({ action: "t_sdelete", sk: k }); studs(); } catch (e) { fail(e); } },
+  async spick(k) {
+    const s = STU.find(x => x.sk === k), can = LES.filter(l => l.to); if (!can.length) return toast("‘고른 학생만’으로 저장한 영상이 아직 없어요. 영상 관리에서 볼 학생을 먼저 바꿔 주세요.");
+    const on = can.filter(l => l.to.includes(k)).map(l => l.id), got = await pickDialog(`${s.name} 님이 볼 영상`, "‘고른 학생만’으로 저장한 영상이 여기에 나와요. 모두에게 공개한 영상은 고르지 않아도 보여요.", can.map(l => ({ v: l.id, t: l.title, s: (l.level ? l.level + " · " : "") + (l.open ? "공개" : "비공개") })), on); if (!got) return;
+    try { for (const l of can) if (got.includes(l.id) !== on.includes(l.id)) { const f = (await api({ action: "t_lesson", id: l.id })).lesson; f.to = (f.to || []).filter(x => x !== k); if (got.includes(l.id)) f.to.push(k); await api({ action: "t_lsave", lesson: f }); } toast("저장했어요."); } catch (e) { fail(e); } if (TC || DEMO) studs();
+  },
   async lsave(o) {
     E.title = $("#et").value.trim(); E.level = $("#el").value.trim(); E.sents = E.sents.filter(s => s.en.trim()); if (!E.title) return toast("제목을 적어 주세요."); if (!E.sents.length) return toast("문장을 먼저 만들어 주세요.");
     const bad = E.sents.findIndex(s => !(s.e > s.s)); if (bad >= 0) return toast(`${bad + 1}번 문장의 끝이 시작보다 빨라요.`); const nk = E.sents.filter(s => !s.ko.trim()).length; if (o && nk) return toast(`한글이 비어 있는 문장이 ${nk}개 있어요. 채운 뒤 공개해 주세요.`);
     E.exprs = E.exprs.filter(x => x.en.trim() || x.ko.trim()); const bx = E.exprs.find(x => !x.en.trim() || !x.ko.trim()); if (bx) return toast(`‘${bx.en || bx.ko}’ 표현에 영어와 뜻을 모두 적어 주세요.`);
     E.exprs.forEach(x => { x.cut = x.cut.trim() || x.en.trim(); x.sid = placeOf(x, E.sents)?.id || ""; });
+    if (o && E.to && !E.to.some(k => STU?.some(s => s.sk === k))) return toast("볼 학생을 한 명 이상 골라 주세요.");
     E.open = !!o; try { E.id = (await api({ action: "t_lsave", lesson: E })).id; dirty = false; toast(o ? "저장하고 공개했어요." : "비공개로 저장했어요."); lessons(); pl?.stop(); } catch (e) { fail(e); }
   }
 };

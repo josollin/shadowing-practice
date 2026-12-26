@@ -7,7 +7,7 @@
  *   ACCESS_CODE       (선택) 수강생 코드. 넣으면 config.js의 ASK_CODE를 true로 바꿔 주세요
  *   VOICE_AI          (선택) on 이면 받아쓰기가 안 되는 휴대폰의 녹음을 Gemini로 보내 글자로 옮겨요
  */
-const HEAD_S = ["id", "제출시각", "이름", "영상", "상태", "파일"], HEAD_L = ["id", "수정시각", "제목", "단계", "영상ID", "공개", "문장수", "파일"];
+const HEAD_S = ["id", "제출시각", "이름", "영상", "상태", "파일", "학생코드"], HEAD_L = ["id", "수정시각", "제목", "단계", "영상ID", "공개", "문장수", "파일", "대상"], HEAD_U = ["개인코드", "등록시각", "이름", "메모"];
 const DAILY_AI = 600; // 학생용 AI 확인의 하루 한도 (전체 합계)
 const props = () => PropertiesService.getScriptProperties();
 const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -20,7 +20,7 @@ function setup() {
   const dir = DriveApp.getFolderById(P.getProperty("FOLDER"));
   if (!P.getProperty("SHEET")) { const ss = SpreadsheetApp.create("쉐도잉 제출목록"); P.setProperty("SHEET", ss.getId()); DriveApp.getFileById(ss.getId()).moveTo(dir); }
   if (!P.getProperty("TEACHER_CODE")) P.setProperty("TEACHER_CODE", Utilities.getUuid().replace(/-/g, "").slice(0, 12));
-  tab("제출", HEAD_S); tab("영상", HEAD_L);
+  tab("제출", HEAD_S); tab("영상", HEAD_L); tab("학생", HEAD_U);
   console.log("저장 폴더: " + dir.getUrl()); console.log("검토실 비밀번호: " + P.getProperty("TEACHER_CODE"));
 }
 /* 설치 확인용: 두 AI가 연결됐는지 봐요 */
@@ -33,16 +33,16 @@ function doGet() { return out({ ok: true, msg: "WonderSpeak shadowing server" })
 function doPost(e) {
   try {
     const b = JSON.parse(e.postData.contents || "{}"), P = props(), a = String(b.action || "");
-    const T = { t_login: () => ({}), t_list: tList, t_get: tGet, t_audio: tAudio, t_save: tSave, t_delete: tDelete, t_lessons: () => ({ lessons: lessonRows() }), t_lesson: x => ({ lesson: getLesson(x.id) }), t_lsave: tLsave, t_ldelete: tLdelete, t_transcribe: tTranscribe, t_script: tScript, t_expr: tExpr };
-    const S = { lessons: () => ({ lessons: lessonRows().filter(l => l.open) }), lesson: sLesson, submit: sSubmit, audio: sAudio, wcheck: sWcheck, vcheck: sVcheck };
+    const T = { t_login: () => ({}), t_list: tList, t_get: tGet, t_audio: tAudio, t_save: tSave, t_delete: tDelete, t_lessons: () => ({ lessons: lessonRows() }), t_lesson: x => ({ lesson: getLesson(x.id) }), t_lsave: tLsave, t_ldelete: tLdelete, t_transcribe: tTranscribe, t_script: tScript, t_expr: tExpr, t_students: () => ({ students: students() }), t_ssave: tSsave, t_sdelete: tSdelete };
+    const S = { lessons: sLessons, lesson: sLesson, submit: sSubmit, audio: sAudio, wcheck: sWcheck, vcheck: sVcheck };
     if (Object.prototype.hasOwnProperty.call(T, a)) {
       const code = P.getProperty("TEACHER_CODE");
       if (!code || String(b.tcode || "") !== code) { Utilities.sleep(1500); fail("검토실 비밀번호가 맞지 않아요."); }
       return out(Object.assign({ ok: true }, T[a](b)));
     }
     if (Object.prototype.hasOwnProperty.call(S, a)) {
-      const code = P.getProperty("ACCESS_CODE");
-      if (code && String(b.code || "").trim() !== code) { Utilities.sleep(800); fail("수강생 코드가 맞지 않아요."); }
+      const code = P.getProperty("ACCESS_CODE"); b.me = who(b.sk); // 개인 링크로 들어온 학생은 수강생 코드가 없어도 돼요
+      if (code && !b.me && String(b.code || "").trim() !== code) { Utilities.sleep(800); fail("수강생 코드가 맞지 않아요."); }
       return out(Object.assign({ ok: true }, S[a](b)));
     }
     fail("알 수 없는 요청이에요.");
@@ -54,6 +54,7 @@ function tab(name, head) {
   const id = props().getProperty("SHEET") || fail("서버에서 setup을 먼저 실행해 주세요."), ss = SpreadsheetApp.openById(id);
   let sh = ss.getSheetByName(name);
   if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold"); sh.setFrozenRows(1); }
+  else if (sh.getLastColumn() < head.length) sh.getRange(1, 1, 1, head.length).setValues([head]);
   return sh;
 }
 const rowsOf = sh => sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
@@ -65,7 +66,21 @@ const newFile = (name, o) => dir().createFile(name + ".json", JSON.stringify(o),
 const when = d => d instanceof Date ? Utilities.formatDate(d, "Asia/Seoul", "yyyy-MM-dd HH:mm") : String(d);
 function locked(f) { const l = LockService.getScriptLock(); l.waitLock(25000); try { const r = f(); SpreadsheetApp.flush(); return r; } finally { l.releaseLock(); } }
 
-function lessonRows() { return rowsOf(tab("영상", HEAD_L)).filter(r => r[0]).map(r => ({ id: String(r[0]), title: String(r[2]), level: String(r[3]), vid: String(r[4]).replace(/^v:/, ""), open: r[5] === "공개", n: r[6] })).reverse(); }
+function lessonRows() { return rowsOf(tab("영상", HEAD_L)).filter(r => r[0]).map(r => ({ id: String(r[0]), title: String(r[2]), level: String(r[3]), vid: String(r[4]).replace(/^v:/, ""), open: r[5] === "공개", n: r[6], to: /^c:/.test(r[8]) ? String(r[8]).slice(2).split(",").filter(Boolean) : null })).reverse(); }
+/* ── 학생 명단과 개인 링크 ── to가 null이면 모두에게, 배열이면 그 학생에게만 보여요 */
+function students() { return rowsOf(tab("학생", HEAD_U)).filter(r => r[0]).map(r => ({ sk: String(r[0]).replace(/^s:/, ""), name: String(r[2]), memo: String(r[3] || "") })); }
+function who(sk) { if (!sk) return null; const s = students().find(x => x.sk === String(sk)); if (!s) { Utilities.sleep(1000); fail("개인 링크의 코드가 맞지 않아요. 선생님께 새 링크를 받아 주세요."); } return s; }
+const canSee = (l, me) => l.open && (!Array.isArray(l.to) || (!!me && l.to.indexOf(me.sk) >= 0));
+function tSsave(b) {
+  const name = String(b.name || "").trim().slice(0, 20) || fail("이름이 필요해요."), memo = String(b.memo || "").trim().slice(0, 60);
+  return locked(() => {
+    const sh = tab("학생", HEAD_U), at = b.sk ? find(sh, "s:" + b.sk) : 0;
+    if (b.sk && at < 2) fail("학생을 찾을 수 없어요.");
+    if (at) { sh.getRange(at, 3, 1, 2).setValues([[cell(name), cell(memo)]]); return { sk: b.sk }; }
+    const sk = Utilities.getUuid().replace(/-/g, "").slice(0, 12); sh.appendRow(["s:" + sk, new Date(), cell(name), cell(memo)]); return { sk: sk };
+  });
+}
+function tSdelete(b) { return locked(() => { const sh = tab("학생", HEAD_U), at = find(sh, "s:" + b.sk); if (at > 1) sh.deleteRow(at); return {}; }); }
 function getLesson(id) {
   const C = CacheService.getScriptCache(), hit = C.get("L" + id); if (hit) return JSON.parse(hit);
   const r = rowsOf(tab("영상", HEAD_L)).find(x => String(x[0]) === String(id)) || fail("레슨을 찾을 수 없어요.");
@@ -74,26 +89,27 @@ function getLesson(id) {
 }
 function tLsave(b) {
   const l = b.lesson || {}, num = v => Math.max(0, Number(v) || 0);
-  const L = { id: String(l.id || "") || Utilities.getUuid().slice(0, 8), vid: /^[\w-]{11}$/.test(l.vid) ? l.vid : "", title: String(l.title || "").slice(0, 100), level: String(l.level || "").slice(0, 20), open: !!l.open,
+  const L = { id: String(l.id || "") || Utilities.getUuid().slice(0, 8), vid: /^[\w-]{11}$/.test(l.vid) ? l.vid : "", title: String(l.title || "").slice(0, 100), level: String(l.level || "").slice(0, 20), open: !!l.open, to: Array.isArray(l.to) ? l.to.map(x => String(x).replace(/\W/g, "").slice(0, 12)).filter(Boolean).slice(0, 200) : null,
     sents: (l.sents || []).slice(0, 400).map(s => ({ id: String(s.id).replace(/\W/g, "").slice(0, 12), en: String(s.en || ""), ko: String(s.ko || ""), s: num(s.s), e: num(s.e) })),
     exprs: (l.exprs || []).slice(0, 40).map(x => ({ id: String(x.id).replace(/\W/g, "").slice(0, 12), en: String(x.en || "").slice(0, 120), ko: String(x.ko || "").slice(0, 200), note: String(x.note || "").slice(0, 400), cut: String(x.cut || "").slice(0, 120), sid: String(x.sid || "").replace(/\W/g, "").slice(0, 12), must: !!x.must })) };
   if (!L.title || !L.sents.length) fail("제목과 문장이 필요해요.");
   return locked(() => {
     const sh = tab("영상", HEAD_L), at = find(sh, L.id); let fid;
     if (at > 1) { fid = sh.getRange(at, 8).getValue(); DriveApp.getFileById(fid).setContent(JSON.stringify(L)); } else fid = newFile("영상_" + L.id, L);
-    const row = [cell(L.id), new Date(), cell(L.title), cell(L.level), "v:" + L.vid, L.open ? "공개" : "비공개", L.sents.length, fid];
-    at > 1 ? sh.getRange(at, 1, 1, 8).setValues([row]) : sh.appendRow(row);
+    const row = [cell(L.id), new Date(), cell(L.title), cell(L.level), "v:" + L.vid, L.open ? "공개" : "비공개", L.sents.length, fid, L.to ? "c:" + L.to.join(",") : "모두"];
+    at > 1 ? sh.getRange(at, 1, 1, 9).setValues([row]) : sh.appendRow(row);
     CacheService.getScriptCache().remove("L" + L.id); return { id: L.id };
   });
 }
 function tLdelete(b) { return locked(() => { const sh = tab("영상", HEAD_L), at = find(sh, b.id); if (at > 1) { DriveApp.getFileById(sh.getRange(at, 8).getValue()).setTrashed(true); sh.deleteRow(at); } CacheService.getScriptCache().remove("L" + b.id); return {}; }); }
 
 /* ── 학생 ── */
-function openLesson(id) { const l = getLesson(id); if (!l.open) fail("지금은 공개되지 않은 레슨이에요."); return l; }
-function sLesson(b) { return { lesson: Object.assign({}, openLesson(b.id), { voiceAi: voiceOn() }) }; }
+function sLessons(b) { return { me: b.me && b.me.name, lessons: lessonRows().filter(l => canSee(l, b.me)).map(l => { const mine = !!l.to; delete l.to; return Object.assign(l, { mine: mine }); }) }; }
+function openLesson(id, me) { const l = getLesson(id); if (!canSee(l, me)) fail("지금은 공개되지 않은 레슨이에요."); return l; }
+function sLesson(b) { const l = Object.assign({}, openLesson(b.id, b.me), { voiceAi: voiceOn() }); delete l.to; return { lesson: l }; }
 const voiceOn = () => props().getProperty("VOICE_AI") === "on" && !!props().getProperty("GEMINI_API_KEY");
 function sSubmit(b) {
-  const l = openLesson(b.lid), name = String(b.name || "").trim().slice(0, 20) || fail("이름이 필요해요."), res = { d: {}, r: {}, w: {} };
+  const l = openLesson(b.lid, b.me), name = String(b.me ? b.me.name : b.name || "").trim().slice(0, 20) || fail("이름이 필요해요."), res = { d: {}, r: {}, w: {} };
   const txt = (v, n) => String(v == null ? "" : v).slice(0, n), num = v => Number(v) || 0;
   ["d", "r", "w"].forEach(k => l.sents.forEach(s => { const x = b.res && b.res[k] && b.res[k][s.id]; if (!x) return;
     const o = res[k][s.id] = { t: txt(x.t, 600), s: Math.min(100, num(x.s)), n: num(x.n) }; if (k === "d") o.shown = !!x.shown; if (k === "r") o.dur = num(x.dur); if (k === "w" && x.ai) o.ai = { v: txt(x.ai.v, 5), fix: txt(x.ai.fix, 600), why: txt(x.ai.why, 600) }; }));
@@ -103,7 +119,7 @@ function sSubmit(b) {
     const c = items.filter(q => q.ok).length; if (items.length) res.x = { s: Math.round(100 * c / items.length), c: c, n: items.length, tries: num(x.tries) || 1, first: num(x.first), items: items };
   }
   const id = Utilities.getUuid(), o = { id: id, name: name, lid: l.id, vid: l.vid, title: l.title, sents: l.sents, exprs: ex, res: res, audio: {}, teacher: null };
-  return locked(() => { tab("제출", HEAD_S).appendRow([id, new Date(), cell(name), cell(l.title), "확인 전", newFile("제출_" + id, o)]); return { id: id }; });
+  return locked(() => { tab("제출", HEAD_S).appendRow([id, new Date(), cell(name), cell(l.title), "확인 전", newFile("제출_" + id, o), b.me ? "s:" + b.me.sk : ""]); return { id: id }; });
 }
 function subRow(id) { const sh = tab("제출", HEAD_S), at = find(sh, id); if (at < 2) fail("제출을 찾을 수 없어요."); return { sh: sh, at: at, v: sh.getRange(at, 1, 1, 6).getValues()[0] }; }
 function sAudio(b) {
@@ -126,7 +142,7 @@ function sVcheck(b) {
 }
 
 /* ── 검토실 ── */
-function tList() { return { rows: rowsOf(tab("제출", HEAD_S)).filter(r => r[0]).map(r => ({ id: String(r[0]), ts: when(r[1]), name: String(r[2]), title: String(r[3]), status: r[4] })).reverse() }; }
+function tList() { return { rows: rowsOf(tab("제출", HEAD_S)).filter(r => r[0]).map(r => ({ id: String(r[0]), ts: when(r[1]), name: String(r[2]), title: String(r[3]), status: r[4], sk: String(r[6] || "").replace(/^s:/, "") })).reverse() }; }
 function tGet(b) { const r = subRow(b.id), o = readFile(r.v[5]); o.audio = Object.keys(o.audio); o.ts = when(r.v[1]); o.status = r.v[4]; return { row: o }; }
 function tAudio(b) { const f = readFile(subRow(b.id).v[5]).audio[b.sid] || fail("녹음을 찾을 수 없어요."); return { data: Utilities.base64Encode(DriveApp.getFileById(f).getBlob().getBytes()) }; }
 function tSave(b) { const st = ["확인 전", "확인 중", "피드백 보냄"].indexOf(b.status) >= 0 ? b.status : "확인 중"; return locked(() => { const r = subRow(b.id), o = readFile(r.v[5]); o.teacher = b.teacher || null; DriveApp.getFileById(r.v[5]).setContent(JSON.stringify(o)); r.sh.getRange(r.at, 5).setValue(st); return {}; }); }
